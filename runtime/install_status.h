@@ -55,6 +55,8 @@ enum install_status {
        the core does not name that build. */
     STATUS_RELOCATION = 47,
     STATUS_OTHER_BUILD = 48,
+    /* The probe's complete read-only live image digest differs. */
+    STATUS_PROBE_IMAGE_MISMATCH = 49,
     /* 50 to 57: the module statuses of runtime/module_link.h (GRM_*). */
     /* The loader stopped or waits: SCAN wrote no plan, the plan header is not
        valid, or INSTALL does not answer. The loader writes this status to

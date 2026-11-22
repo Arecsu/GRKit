@@ -397,6 +397,7 @@ A module calls the core only through these functions. The installer links each c
 | `void ui_progress_close(GrkitText text)` | Close the progress bar, and show `text` for 1.5 s, or close the box when `text` is 0. |
 | `u32 ui_open_native(u32 screen, void (*back)(u32 arg), u32 arg)` | Open a native screen of the camera, then return to the GRKit page and call `back(arg)`. See [UI](#ui). |
 | `u32 ui_slider(GrkitText text, u32 min, u32 max, u32 value, void (*changed)(u32 value, u32 arg), void (*done)(u32 committed, u32 value, u32 arg), u32 arg)` | Ask for a value from `min` to `max` with the native slider. See [UI](#ui). |
+| `u32 ui_app_start(void (*input)(u32 action, u32 arg), void (*tick)(u32 arg), void (*closed)(u32 arg), u32 arg)` | Open an experimental [ADJ app session](#adj-app-sessions) (ABI 2.8). |
 
 `overlay_label` takes these labels:
 
@@ -437,9 +438,15 @@ The UI services show the native message box of the camera. A text is a `GrkitTex
 
 The UI services work only in an event handler, a timer callback, or a UI callback, which the core calls in the App task. In other code they return 0.
 
+### ADJ app sessions
+
+`ui_app_start` may be called while OK commits a row on a still-mode GRKit page in ADJ, for example from a `SETTING_CHANGED` callback. All three callbacks are required. One app or box may own ADJ at a time. The call returns 0 without a callback if the canvas, controller, or timer is unavailable.
+
+The core sends logical Up, Down, Left, Right, OK, and Fn actions, not physical press/release edges. It calls `tick(arg)` nominally every 50 ms and invalidates the ADJ canvas. Draw with an ordinary layer on the highlighted launch row; there is no exclusive framebuffer. MENU ends the session without passing an action to the app. Leaving ADJ also ends the session; the host cancels its timer and calls `closed(arg)` exactly once. Keep every callback short: it runs on the existing UI task, not a game worker. No SD file or memory allocation service is provided by this API.
+
 ## ABI and compatibility
 
-**ABI version.** `GRKIT_ABI` is 2.7: the major version in the high 16 bits, the minor version in the low 16 bits. The build writes it into the file header and into the descriptor. The installer loads a module whose major version equals that of the core and whose minor version is not larger. A minor version adds capabilities without changing existing contracts. A major version can change an existing layout.
+**ABI version.** `GRKIT_ABI` is 2.8: the major version in the high 16 bits, the minor version in the low 16 bits. The build writes it into the file header and into the descriptor. The installer loads a module whose major version equals that of the core and whose minor version is not larger. A minor version adds capabilities without changing existing contracts. A major version can change an existing layout.
 
 In 2.0, each text list also has a Korean text. The installer rejects a module with ABI 1.0 (status 51). Build such a module again with a `text/ko.toml`.
 
@@ -467,6 +474,8 @@ ABI 2.5 appends the Fn value and setting of `fn_cycle` to `GrkitPage`, increasin
 ABI 2.6 adds the capabilities `CORE.CROP`, `CORE.CROP_MODE`, `CORE.BORDER`, and `CORE.BORDER_COLOR`. `Surface` keeps its layout.
 
 ABI 2.7 gives `CORE.ASPECT` the value 8, 3:4, and lets a settings row have up to 64 values (`GRKIT_SETTING_ROW_VALUES`); a row with more than 8 lists them on a long value page. A page of `CORE.ASPECT` can have fewer rows than its values: the rows are the values from 0, and a later value has no row. `LABEL_RATIO` names the label of a later capture area, such as 3:4, through the core (`LABEL_RATIO_AREA`). The labels keep their numbers. The installer of an earlier core rejects an ABI 2.7 module.
+
+ABI 2.8 adds `ui_app_start`; existing registrations and the GRM layout are unchanged.
 
 **File format.** A module file is GRM version 1 (`grkit_core::grm`): a header, the code, the data, the relocations, the imports, and the tiles. The build compiles each source as Thumb code for ARMv7-A with `-Os`. The installer only moves absolute 32-bit words and fills the imports by name hash. The build rejects other relocation types and each undefined symbol that is not a service or `grkit_self`.
 

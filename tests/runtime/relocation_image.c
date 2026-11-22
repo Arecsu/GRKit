@@ -13,6 +13,9 @@ struct patch { u32 address, size, kind; const u8 *before; u8 *after; };
 struct guard { u32 address, size; const u8 *bytes; };
 #include "relocation.h"
 #include "module_payload.h"
+#ifdef GRMOD_PROBE_OCCUPIED_END
+#include "install_digest.h"
+#endif
 
 static u8 *image;
 static long image_size;
@@ -37,7 +40,29 @@ int main(int argc, char **argv)
     state.read = read_word;
     state.window_at = window_at;
     state.symbol_at = relocated;
+#ifdef GRMOD_PROBE_OCCUPIED_END
+    const u32 length = GRMOD_PROBE_OCCUPIED_END - RELOCATION_RTOS_BASE;
+    if ((unsigned long)image_size < length) { puts("rejected: truncated image"); return 3; }
+    u32 digest[8];
+    digest_sha256(image, length, digest);
+    if (memcmp(digest, grmod_probe_sha256, sizeof digest)) { puts("rejected: image digest"); return 3; }
+    state.occupied_end = GRMOD_PROBE_OCCUPIED_END;
+#endif
     int ok = relocation_resolve(&relocation_tables, &state);
+#ifdef GRMOD_PROBE_OCCUPIED_END
+    for (u32 i = 0; ok && i < RELOCATION_SYMBOL_COUNT; ++i)
+        if (relocated[i] != relocation_symbols[i]) { puts("rejected: moved symbol"); return 3; }
+    for (u32 i = 0; ok && i < PATCH_COUNT; ++i) {
+        u32 address = patches[i].address;
+        if (patches[i].kind) {
+            if (address < state.tail || patches[i].size > RELOCATION_DATA_START - address) return 4;
+        } else {
+            if (address < RELOCATION_RTOS_BASE || address >= state.image_end ||
+                patches[i].size > state.image_end - address ||
+                memcmp(image + address - RELOCATION_RTOS_BASE, patches[i].before, patches[i].size)) return 4;
+        }
+    }
+#endif
     printf("%s %#x\n", ok ? "ok" : "failed", state.tail);
     /* The extension points that a failed resolve drops, or "needed" when a
        symbol that each install needs did not resolve (installer.c). */

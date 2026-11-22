@@ -12,7 +12,7 @@ use grkit_core::{
         SCALE_LABEL_WIDTH,
     },
     card::{LINUX_DATA_DIRECTORY, LINUX_DIRECTORY, LINUX_LEGACY_DIRECTORY, LINUX_RAM_PLAN},
-    runtime::{icon_stride, HOST_ICON_COUNT, ICONS_PER_CHUNK, MAX_CHUNKS, MAX_COUNT},
+    runtime::{HOST_ICON_COUNT, ICONS_PER_CHUNK, MAX_CHUNKS, MAX_COUNT},
 };
 use std::fmt::Write;
 
@@ -60,7 +60,7 @@ pub fn header(plan: &PatchPlan, body: &FirmwareImage, version: &str) -> Result<S
         ("MAX_COUNT", MAX_COUNT as u32),
         ("MAX_CHUNKS", MAX_CHUNKS as u32),
         ("ICONS_PER_CHUNK", ICONS_PER_CHUNK as u32),
-        ("ICON_STRIDE", icon_stride(target.name)? as u32),
+        ("ICON_STRIDE", target.icon_stride()? as u32),
         ("HOST_ICON_COUNT", HOST_ICON_COUNT as u32),
         ("MAP_BASE", 0x51000000),
         ("MAP_SIZE", 0xf000000),
@@ -116,6 +116,27 @@ pub fn header(plan: &PatchPlan, body: &FirmwareImage, version: &str) -> Result<S
         ("CODE_RELOCATION_COUNT", plan.relocations.len() as u32),
     ]);
     let mut result = String::new();
+    if target.is_grmod_probe() {
+        let end = target::RTOS_BASE + u32::try_from(body.body.len())?;
+        ensure!(
+            (end + 0xfff) & !0xfff == target.layout.tail,
+            "Probe tail must follow the full RTOS section"
+        );
+        writeln!(result, "#define GRMOD_PROBE_OCCUPIED_END {end:#x}U")?;
+        writeln!(
+            result,
+            "#define LOCAL_MODULE_ARRAY_WORDS {}U",
+            grkit_core::runtime::LOCAL_MODULE_ARRAY_WORDS
+        )?;
+        let digest = hex::decode(crate::firmware::sha256(&body.body))?;
+        words(
+            &mut result,
+            "grmod_probe_sha256",
+            digest
+                .chunks_exact(4)
+                .map(|chunk| u32::from_be_bytes(chunk.try_into().unwrap())),
+        );
+    }
     if image_control.is_none() {
         // The installer prepares the menu artwork but no effect records.
         result.push_str("#define GRKIT_NO_IMAGE_CONTROL 1\n");

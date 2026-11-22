@@ -33,6 +33,7 @@
    to open and its firmware timer, and the callback for the return from a
    native screen and its argument. */
 #define UI_MODE 0U
+#define UI_APP_SESSION 8U
 #define UI_VIEW 4U
 #define UI_BAR 8U
 #define UI_PARENT 12U
@@ -67,7 +68,10 @@
 #define UI_KEYBOARD_TEXT 112U
 #define UI_KEYBOARD_CHARS 32U
 #define UI_KEYBOARD_SHORT 16U
-#define UI_SIZE (UI_KEYBOARD_TEXT + ((UI_KEYBOARD_CHARS + 4U) & ~3U))
+/* Only a physical ADJ OK commit may open an app session. The session
+   otherwise reuses the modal slots, which no other mode can own. */
+#define UI_APP_OFFER (UI_KEYBOARD_TEXT + ((UI_KEYBOARD_CHARS + 4U) & ~3U))
+#define UI_SIZE (UI_APP_OFFER + 4U)
 /* The GRKit section of the native MENU (runtime/menu_section.h): whether the Customize
    tab has been patched, the number of rows, the controller of the last
    controller change,
@@ -342,7 +346,9 @@
    the copy of the native settings record from the start of the preview
    (GRKIT_HOST_RECIPE_PREVIEW), PREVIEW_IMAGE_BYTES bytes, which hold each
    native field of runtime/native_look.h of each build. */
-#define SERVICES_PREVIEW (SERVICES_PERSIST + GRKIT_PERSIST_SIZE)
+/* First DOOM WAV result: ready, result, gain, phase, mode, conflict, after. */
+#define SERVICES_DOOM_AUDIO (SERVICES_PERSIST + GRKIT_PERSIST_SIZE)
+#define SERVICES_PREVIEW (SERVICES_DOOM_AUDIO + 7U * 4U)
 #define PREVIEW_WORDS 0U
 #define PREVIEW_IMAGE (4U * GRKIT_RECIPE_WORDS)
 #define PREVIEW_IMAGE_BYTES 0xb40U
@@ -395,7 +401,17 @@
 #define SERVICES_DNG_CROP (SERVICES_DEVELOP + DEVELOP_COPY_SIZE)
 #define DNG_CROP_ENTRY 0U
 #define DNG_CROP_AT 4U
+#if defined(GRKIT_GRMOD_PROBE) || defined(GRMOD_PROBE_OCCUPIED_END)
+#include "doom_stream.h"
+/* Remains allocated after MENU. The driver can finish borrowing a block. */
+#define SERVICES_DOOM_STREAM (SERVICES_DNG_CROP + 8U)
+#define DOOM_STREAM_STRIDE ((DOOM_STREAM_BYTES+31U)&~31U)
+#define SERVICES_PLAYBACK_APP (SERVICES_DOOM_STREAM + 64U + 3U * DOOM_STREAM_STRIDE)
+#include "playback_state.h"
+#define SERVICES_SIZE (SERVICES_PLAYBACK_APP + 4U * PB_WORDS)
+#else
 #define SERVICES_SIZE (SERVICES_DNG_CROP + 8U)
+#endif
 #define SERVICES_WORDS (SERVICES_SIZE / 4U)
 /* The events (GRKIT_EVENT_*). */
 #define SERVICE_EVENT_SYSTEM_READY 1U
@@ -449,23 +465,30 @@ static __attribute__((unused)) u32 services_suspended(volatile u32 *h,u32 fn) {
         if(fn>=services_word(h,SERVICES_SUSPENDED+4+8*i)[0] && fn<services_word(h,SERVICES_SUSPENDED+8+8*i)[0]) return 1;
     return 0;
 }
-/* Call module code in the App task with one, two, or three arguments. Code
-   of a stopped module does not run. */
-static __attribute__((unused)) void services_call1(volatile u32 *h,u32 fn,u32 a) {
+/* The host contract resolves camera-sized callback addresses to C functions. */
+#ifndef SERVICES_INVOKE1
+#define SERVICES_INVOKE1(fn,a) ((void (*)(u32))(fn))(a)
+#define SERVICES_INVOKE2(fn,a,b) ((void (*)(u32,u32))(fn))(a,b)
+#endif
+/* Session cleanup is owed even if a module was stopped after opening.
+   All other calls skip stopped modules. */
+static __attribute__((unused)) void services_finish1(volatile u32 *h,u32 fn,u32 a) {
     u32 start;
-    if(services_suspended(h,fn)) return;
     ++services_word(h,SERVICES_APP)[0];
     start=profile_begin(h);
-    ((void (*)(u32))fn)(a);
+    SERVICES_INVOKE1(fn,a);
     profile_end_module(h,start,fn,GRKIT_PROFILE_CALL);
     --services_word(h,SERVICES_APP)[0];
+}
+static __attribute__((unused)) void services_call1(volatile u32 *h,u32 fn,u32 a) {
+    if(!services_suspended(h,fn)) services_finish1(h,fn,a);
 }
 static __attribute__((unused)) void services_call2(volatile u32 *h,u32 fn,u32 a,u32 b) {
     u32 start;
     if(services_suspended(h,fn)) return;
     ++services_word(h,SERVICES_APP)[0];
     start=profile_begin(h);
-    ((void (*)(u32,u32))fn)(a,b);
+    SERVICES_INVOKE2(fn,a,b);
     profile_end_module(h,start,fn,GRKIT_PROFILE_CALL);
     --services_word(h,SERVICES_APP)[0];
 }

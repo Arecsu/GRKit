@@ -1,0 +1,25 @@
+id = "DUNGEON"
+version = 1
+order = 90
+sources = ["dungeon.c"]
+tiles = [
+    "tiles/0.png", "tiles/1.png", "tiles/2.png", "tiles/3.png",
+    "tiles/4.png", "tiles/5.png", "tiles/6.png",
+]
+
+# A momentary command, reset by the event handler. Never saved.
+[[settings]]
+key = "ACTION"
+values = 7
+
+[page]
+setting = "ACTION"
+
+[[layers]]
+paint = "dungeon_paint"
+setting = "ACTION"
+order = 1000
+
+[events]
+handle = "dungeon_event"
+on = ["setting_changed"]

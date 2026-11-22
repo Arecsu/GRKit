@@ -86,6 +86,14 @@ pub fn loader_for(icon_stride: usize) -> Vec<u8> {
 /// Linux command and no wait. If that SCAN writes no plan, or that INSTALL
 /// fails, the loader runs SCAN.SH and INSTALL.SH as on the official firmware.
 pub fn loader_with(icon_stride: usize, fast: &[FastRelease]) -> Vec<u8> {
+    loader_with_budget(icon_stride, fast, MODULE_ARRAY_WORDS)
+}
+
+pub(super) fn loader_with_budget(
+    icon_stride: usize,
+    fast: &[FastRelease],
+    module_words_limit: usize,
+) -> Vec<u8> {
     let path = core_path;
     let (plan, done, failed) = (path("PLAN.BIN"), path("INSTALL.OK"), path("INSTALL.ERR"));
     let resident = path(RESIDENT_NAME);
@@ -242,7 +250,7 @@ pub fn loader_with(icon_stride: usize, fast: &[FastRelease]) -> Vec<u8> {
         "if count < 0 goto reject".into(),
         format!("if count > {MAX_COUNT} goto reject"),
         "if modulewords < 0 goto reject".into(),
-        format!("if modulewords > {MODULE_ARRAY_WORDS} goto reject"),
+        format!("if modulewords > {module_words_limit} goto reject"),
         "if moduletiles < 0 goto reject".into(),
         format!("if moduletiles > {MODULE_TILES_MAX} goto reject"),
         format!(
@@ -484,6 +492,54 @@ pub fn resident() -> Vec<u8> {
     (lines.join("\r\n") + "\r\n").into_bytes()
 }
 
+/// Local GRMod: copy the first WAV result to SD from the existing poll loop.
+pub(super) fn resident_local() -> Vec<u8> {
+    let mut lines = state_script();
+    lines.extend(profile_script());
+    let poll = format!("mpause {STATE_POLL_MS}");
+    let mut resident = vec!["audwritten = 0".into()];
+    for line in lines {
+        let is_poll = line == poll;
+        resident.push(line);
+        if is_poll {
+            resident.push("call doom_audio_log".into());
+        }
+    }
+    let path = format!("{DATA_FOLDER}\\DOOMAUD.LOG");
+    resident.extend([
+        ":doom_audio_log".into(),
+        "if audwritten <> 0 return".into(),
+        "if modulewords <= 0 return".into(),
+        format!("audbase = registry[{}]", HOST_PERSIST_WORD / 4),
+        "if audbase < 2 return".into(),
+        format!("audbase = audbase + {PERSIST_WORDS}"),
+        "if audbase > modulewords - 7 return".into(),
+        "if modulecode[audbase] <> 1 return".into(),
+        "mpause 1".into(),
+        format!("filesearch '{path}'"),
+        "if result <> 0 goto doom_audio_append".into(),
+        format!("filecreate audfh '{path}'"),
+        "goto doom_audio_opened".into(),
+        ":doom_audio_append".into(),
+        format!("fileopen audfh '{path}' 1"),
+        ":doom_audio_opened".into(),
+        "if audfh < 0 return".into(),
+        "filewrite audfh 'DOOMAUD1,result,gain,phase,mode,conflict,after='".into(),
+        "for audi 1 6".into(),
+        "audindex = audbase + audi".into(),
+        "audvalue = modulecode[audindex]".into(),
+        "int2str audline audvalue".into(),
+        "if audi > 1 filewrite audfh ','".into(),
+        "filewrite audfh audline".into(),
+        "next".into(),
+        "filewriteln audfh ''".into(),
+        "fileclose audfh".into(),
+        "audwritten = 1".into(),
+        "return".into(),
+    ]);
+    (resident.join("\r\n") + "\r\n").into_bytes()
+}
+
 /// Why a start with fast-boot files does not use them, or stops using them
 /// (`fastreason`, `fast_log_script`): the official firmware, another
 /// interface of the fast-boot firmware, a release without fast-boot files in
@@ -553,7 +609,9 @@ fn fast_log_script() -> Vec<String> {
         format!("if fastreason >= {FAST_OFF_RELEASE} filewrite lfh line"),
         format!("if fastreason = {FAST_OFF_RELEASE} filewrite lfh ' off: not in this package'"),
         format!("if fastreason = {FAST_OFF_FILES} filewrite lfh ' off: files missing'"),
-        format!("if fastreason = {FAST_OFF_FAILED} filewrite lfh ' off: an earlier fast install failed'"),
+        format!(
+            "if fastreason = {FAST_OFF_FAILED} filewrite lfh ' off: an earlier fast install failed'"
+        ),
         format!("if fastreason = {FAST_OFF_SCAN} filewrite lfh ' scan '"),
         format!("if fastreason = {FAST_OFF_INSTALL} filewrite lfh ' install '"),
         format!("if fastreason >= {FAST_OFF_SCAN} int2str line faststatus"),

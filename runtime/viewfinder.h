@@ -700,15 +700,28 @@ static GRKIT_ICON_COMPACT void preview_paint(volatile u32 *h,u32 canvas,u32 bitm
         surface.area=area; surface.box=photo_boxes[area];
         module_layers_paint(h,&surface,1,composition);
     }
+#ifndef GRKIT_GRMOD_PROBE
     if(FRAME_PREVIEW_PANEL(preview) && h[GRKIT_HOST_SERVICES/4]) {
         surface.area=0; surface.box=photo_boxes[0];
         panel_paint(h,&surface);
     }
+#endif
 }
+#ifdef GRKIT_GRMOD_PROBE
+static u32 fullscreen_app_canvas(volatile u32 *h,u32 canvas) {
+    return canvas && h[GRKIT_HOST_SERVICES/4] && canvas==preview_canvas(h) &&
+           services_word(h,SERVICES_UI+UI_MODE)[0]==UI_APP_SESSION &&
+           services_word(h,SERVICES_UI+UI_PARENT)[0]==canvas;
+}
+#endif
 static GRKIT_ICON_COMPACT void paint_canvas(volatile u32 *h,u32 canvas,u32 bitmap) {
+#ifdef GRKIT_GRMOD_PROBE
+    if(fullscreen_app_canvas(h,canvas)) return;
+#endif
+    if(canvas && canvas==preview_canvas(h)) { preview_paint(h,canvas,bitmap); return; }
+#ifndef GRKIT_GRMOD_PROBE
     u32 owner=h[GRKIT_HOST_FRAME_OWNER/4],full,data,cue,status,framing,area;
     Surface surface;
-    if(canvas && canvas==preview_canvas(h)) { preview_paint(h,canvas,bitmap); return; }
     if(canvas!=h[GRKIT_HOST_FRAME_CANVAS/4] || !owner) return;
     if(!overlay_active(h)) { h[GRKIT_HOST_FRAME_BITMAP/4]=0; return; }
     h[GRKIT_HOST_FRAME_BITMAP/4]=bitmap;
@@ -737,6 +750,7 @@ static GRKIT_ICON_COMPACT void paint_canvas(volatile u32 *h,u32 canvas,u32 bitma
         overlay_label(&surface,LABEL_GRKIT,360-label_width(LABEL_GRKIT)/2,LABEL_TOP);
     }
     ++h[GRKIT_HOST_FRAME_DRAWS/4];
+#endif
 }
 
 /* After the native children of the canvas: the crop badge, opaque, in the
@@ -744,6 +758,24 @@ static GRKIT_ICON_COMPACT void paint_canvas(volatile u32 *h,u32 canvas,u32 bitma
    it (runtime/crop.h). */
 static GRKIT_ICON_COMPACT void view_paint(volatile u32 *h,const Surface *s);
 static GRKIT_ICON_COMPACT void paint_after(volatile u32 *h,u32 canvas,u32 bitmap) {
+#ifdef GRKIT_GRMOD_PROBE
+    if(h[GRKIT_HOST_SERVICES/4]) {
+        volatile u32 *pb=services_word(h,SERVICES_PLAYBACK_APP);
+        if(canvas && pb[PB_DRAW]==canvas && (!pb[PB_CANVAS] || pb[PB_CANVAS]==canvas)) {
+            u32 data=canvas_bitmap(canvas,bitmap);
+            if(!data) { pb[PB_CANVAS]=0; return; }
+            Surface s={data,HALF(bitmap,0x18),0,photo_boxes[0]};
+            for(u32 i=0;i<module_layers(h);++i) {
+                volatile u32 *l=MODULE_LAYER(h,i);
+                if(l[1]!=pb[PB_SETTING] || (l[2]&MODULE_LAYER_LIVE_ONLY) || services_suspended(h,l[0])) continue;
+                pb[PB_CANVAS]=canvas;
+                module_paint(h,i,&s,1);
+            }
+            return;
+        }
+    }
+    if(fullscreen_app_canvas(h,canvas)) preview_paint(h,canvas,bitmap);
+#else
     u32 owner=h[GRKIT_HOST_FRAME_OWNER/4],full,badge,view;
     Surface surface;
     view=h[GRKIT_HOST_SERVICES/4] ? services_word(h,SERVICES_DETAILS+DETAIL_VIEW_CONTROLLER)[0] : 0;
@@ -761,6 +793,7 @@ static GRKIT_ICON_COMPACT void paint_after(volatile u32 *h,u32 canvas,u32 bitmap
     if(!full) return;
     surface.data=full; surface.stride=HALF(bitmap,0x18); surface.area=0; surface.box=photo_boxes[0];
     overlay_label(&surface,badge,CROP_BADGE_LEFT,CROP_BADGE_TOP);
+#endif
 }
 
 #endif

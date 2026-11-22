@@ -21,7 +21,7 @@ typedef signed int s32;
    equals that of the core and whose minor version is not larger. A minor
    version adds functions, registration types, or trailing descriptor fields. */
 #define GRKIT_ABI_MAJOR 2U
-#define GRKIT_ABI_MINOR 7U
+#define GRKIT_ABI_MINOR 8U
 #define GRKIT_ABI (GRKIT_ABI_MAJOR << 16 | GRKIT_ABI_MINOR)
 
 /* ---- overlay.layer -------------------------------------------------------- */
@@ -514,6 +514,33 @@ u32 ui_slider(GrkitText text, u32 min, u32 max, u32 value, void (*changed)(u32 v
 #define GRKIT_NATIVE_WHITE_BALANCE 1U /* the white balance list (still) */
 #define GRKIT_NATIVE_LCD 2U           /* the LCD settings */
 u32 ui_open_native(u32 screen, void (*back)(u32 arg), u32 arg);
+
+/* An opt-in, modal ADJ session (ABI 2.8). Open from a setting-change
+   callback caused by OK on a GRKit choice row. Module layers still draw on
+   the normal canvas; use a layer for the session's graphics. The host
+   delivers logical Up/Down/Left/Right/OK actions (not button edges) and
+   calls tick at a nominal 50 ms interval. Each tick redraws the canvas.
+   MENU or leaving ADJ ends the session and calls closed once in the App
+   task. A failed open calls neither callback. All callbacks must return
+   promptly. No file, heap, or worker service is implied. */
+#include "grkit_app.h"
+/* Local GRMod app only: a bounded image-pool block, never executable. */
+void *app_memory_take(u32 bytes);
+void app_memory_give(void *block);
+u32 app_clock(void);
+/* Current held buttons: bit (1 << GRKIT_APP_*) for each held action. */
+u32 app_buttons(void);
+/* Local exact-build experiment: play an immutable, short, stereo WAV. */
+u32 app_play_wav(const void *wav,u32 bytes);
+/* Query with a null PCM pointer, otherwise copy a block of 512 stereo frames
+   at 11025 Hz. STARTED means ready for a query or submitted for a block.
+   Level zero stops the owned audio session (including from closed()). */
+u32 app_audio_pcm(const short *pcm,u32 level);
+/* Exact-build cartridge storage, only from an App callback. Transfer one
+   complete record to/from one of two ROM-keyed slots on the SD card. */
+u32 app_cart_file(u32 key,u32 slot,void *data,u32 bytes,u32 write);
+u32 ui_app_start(void (*input)(u32 action,u32 arg),void (*tick)(u32 arg),
+                 void (*closed)(u32 arg),u32 arg);
 
 /* ---- descriptor ----------------------------------------------------------- */
 

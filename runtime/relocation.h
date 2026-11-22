@@ -57,6 +57,8 @@ struct relocation_state {
     u32 (*read)(u32 address);
     /* The startup literals of the running image. */
     u32 data_source, data_size, bss_start, bss_end, image_end, tail;
+    /* Zero unless an exact-image caller verified a larger occupied span. */
+    u32 occupied_end;
     u32 *window_at, *symbol_at;
     /* The window addresses that an earlier search of the same build found,
        or 0. After a resolve, `searched` tells whether the search ran. */
@@ -135,8 +137,15 @@ static int relocation_startup(const struct relocation_tables *t, struct relocati
     }
     /* The first 4 KiB boundary after the image, which must leave room for the
        private code below the end of the executable mapping. */
+    if (s->occupied_end) {
+        if (s->occupied_end < s->image_end || s->occupied_end >= RELOCATION_DATA_START) {
+            relocation_fail(s, RELOCATION_STARTUP_INVALID, 0, RELOCATION_STARTUP, 0);
+            return 0;
+        }
+        s->image_end = s->occupied_end;
+    }
     s->tail = (s->image_end + 0xfffU) & ~0xfffU;
-    if (s->tail < s->image_end || RELOCATION_DATA_START - s->tail < t->tail_size ||
+    if (s->tail < s->image_end || s->tail >= RELOCATION_DATA_START || RELOCATION_DATA_START - s->tail < t->tail_size ||
         !relocation_matches(t, s, t->startup_window, t->windows[t->startup_window].start)) {
         relocation_fail(s, RELOCATION_STARTUP_INVALID, t->startup_window, RELOCATION_STARTUP, 1);
         return 0;

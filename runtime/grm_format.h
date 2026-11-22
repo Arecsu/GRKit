@@ -16,9 +16,13 @@
 #define GRM_DATA_LINK 0x10000000U
 #define GRM_DATA_LOCATION 0x80000000U
 #define GRM_MAX_SEGMENT 0x10000U
+/* Local GRMod app only. Stock parsers retain the normal cap. */
+#define GRM_DOOM_CODE 0x500000U
+#define GRM_DOOM_DATA GRM_MAX_SEGMENT
+#define GRM_DOOM_BSS 0x32000U
 /* The ABI of the core (runtime/sdk/grkit.h). */
 #define GRM_ABI_MAJOR 2U
-#define GRM_ABI_MINOR 7U
+#define GRM_ABI_MINOR 8U
 #define GRM_POINT_OVERLAY_LAYER 1U
 #define GRM_POINT_MENU_PAGE 2U
 #define GRM_POINT_PICTURE_PLANE 3U

@@ -44,6 +44,13 @@ enum Command {
         #[arg(long, default_value = "ld.lld")]
         lld: String,
     },
+    /// Build the local probe-only runtime for the exact reviewed GR IV GRMod image.
+    GrmodProbe {
+        #[arg(long)]
+        firmware: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+    },
     /// Build a module file (.GRM) from C sources that include runtime/sdk/grkit.h.
     Module {
         #[command(subcommand)]
@@ -347,6 +354,18 @@ fn run(command: Command) -> Result<Value> {
         } => {
             let target = grkit_build::target::find(&target)?;
             let result = grkit_build::build_runtime(target, &firmware, &out, &clang, &lld)?;
+            Ok(
+                json!({"output": result.output, "target": result.manifest["target"], "files": result.files.len()}),
+            )
+        }
+        Command::GrmodProbe { firmware, out } => {
+            let result = grkit_build::build_runtime(
+                grkit_build::target::GRMOD_PROBE,
+                &firmware,
+                &out,
+                "clang",
+                "ld.lld",
+            )?;
             Ok(
                 json!({"output": result.output, "target": result.manifest["target"], "files": result.files.len()}),
             )

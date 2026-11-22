@@ -13,10 +13,20 @@
    it, so the code stays valid even if the resident script ends. The data of
    each module goes into the module script array, which the RTOS can write. */
 /* A whole module file: the segments, relocations, imports, names, and tiles. */
+#ifdef GRMOD_PROBE_OCCUPIED_END
+#define MODULE_FILE_MAX (GRM_HEADER + GRM_DOOM_CODE + GRM_DOOM_DATA + 5U * GRM_MAX_SEGMENT + GRM_TILES * GRM_TILE_BYTES)
+#else
 #define MODULE_FILE_MAX (GRM_HEADER + 4U * GRM_MAX_SEGMENT + GRM_TILES * GRM_TILE_BYTES)
+#define LOCAL_MODULE_ARRAY_WORDS GRKIT_MODULE_ARRAY_WORDS
+#endif
 /* The most code bytes of all modules after the tail. The area is larger on
    each target. */
+#ifdef GRMOD_PROBE_OCCUPIED_END
+/* The relocation guard also checks the actual space after the running RTOS. */
+#define MODULE_CODE_LIMIT (2U * GRM_DOOM_CODE + GRM_MAX_SEGMENT)
+#else
 #define MODULE_CODE_LIMIT 0x100000U
+#endif
 static const char modules_path[] = MODULES_PATH;
 static const char package_modules_path[] = PACKAGE_MODULES_PATH;
 _Static_assert(sizeof(package_modules_path) >= sizeof(modules_path), "The path buffer fits both folders");
@@ -165,6 +175,10 @@ static void offer_module(const char *name, u32 n, void *context)
     if (!module_file_name(name, n)) return;
     char file[CATALOG_NAME_SIZE];
     name_copy(file, name, n);
+#ifdef GRMOD_PROBE_OCCUPIED_END
+    if (!source || (!same_name(file, "APPPROBE.GRM") && !same_name(file, "DOOM.GRM") &&
+                    !same_name(file, "GAMEBOY.GRM"))) return;
+#endif
     if (!source && !package_module(file)) return;
     /* A file of GRKIT/MODULES replaces the package module of its name, with
        its own order. */
@@ -395,8 +409,12 @@ static void plan_modules(void)
         if (!status) status = grm_tiles(&module, module.code, 0, &tile_data, &tiles);
         if (!status && module_tiles + tiles > GRKIT_MODULE_TILES_MAX) status = GRM_NO_ROOM;
         u32 words = (module.data_size + module.bss_size) / 4;
+#ifdef GRMOD_PROBE_OCCUPIED_END
+        /* Up to one pad word to align the module data for ARM VFP. */
+        ++words;
+#endif
         if (!status && (setting_total + n + choices > GRKIT_MODULE_SETTINGS_MAX ||
-                        SETTINGS_WORDS(setting_total + n + choices) + contexts + CONTEXT_WORDS(uses) + list + data + words > GRKIT_MODULE_ARRAY_WORDS ||
+                        SETTINGS_WORDS(setting_total + n + choices) + contexts + CONTEXT_WORDS(uses) + list + data + words > LOCAL_MODULE_ARRAY_WORDS ||
                         module_code_bytes + module.code_size > MODULE_CODE_LIMIT)) status = GRM_NO_ROOM;
         if (status) {
             module_status[i] = (u32)status;
@@ -435,7 +453,7 @@ static void plan_array(void)
     u32 fixed = SETTINGS_WORDS(entries) + module_contexts + MANAGE_WORDS(module_count) +
                 EFFECT_LIST_WORDS(listed_count) + SERVICES_WORDS + module_data_words;
     u32 room = GRKIT_MODULE_SETTINGS_MAX - entries;
-    if (room > (GRKIT_MODULE_ARRAY_WORDS - fixed) / 3) room = (GRKIT_MODULE_ARRAY_WORDS - fixed) / 3;
+    if (room > (LOCAL_MODULE_ARRAY_WORDS - fixed) / 3) room = (LOCAL_MODULE_ARRAY_WORDS - fixed) / 3;
     plan_kept(room);
     module_words = fixed + 3 * kept_count;
 }

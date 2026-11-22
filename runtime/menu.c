@@ -1,10 +1,17 @@
 /* The target header, then the shared layout. */
+#ifdef GRKIT_GRMOD_PROBE
+#define GRKIT_ADJ_EXTENDED_FRAMES 0x294U
+#define GRKIT_ADJ_EXTENDED_ICONS 0x2b4U
+/* Native 40x40 icon. Do not alter GRMod's relocated icon catalogue. */
+#define GRMOD_PROBE_ICON 0x8eU
+#endif
 #include "firmware.h"
 #include "abi.h"
 /* Private ADJ menu. All state belongs to the module host. */
 typedef unsigned int u32;
 typedef unsigned short u16;
 typedef unsigned char u8;
+#include "adj_layout.h"
 extern volatile u32 *menu_header(void);
 extern u32 menu_event_original(u32, const u16 *);
 extern void menu_exit_original(u32);
@@ -188,10 +195,7 @@ static const u16 *text(volatile u32 *h,u32 id) {
 
 /* A wrapped stock navigation result places the private entry across that edge. */
 static u32 wrapped_edge(u32 kind,u32 old,u32 next,u32 movie) {
-    if(movie==1) return 0;
-    if(kind==EV_RIGHT && next<=old) return 2;
-    if(kind==EV_LEFT && next>=old) return 1;
-    return 0;
+    return adj_wrap_edge(kind==EV_RIGHT,kind==EV_LEFT,old,next,movie);
 }
 static u32 advance_from_private(u32 kind,u32 edge) {
     return (kind==EV_RIGHT && edge==1) || (kind==EV_LEFT && edge==2);
@@ -285,6 +289,154 @@ static void descriptor(volatile u32 *at, const u16 *name) {
 }
 /* The timer and UI services for modules and the pages of the core. */
 #include "ui.h"
+
+__attribute__((used)) u32 grkit_export_app_buttons(void) {
+#ifdef GRKIT_GRMOD_PROBE
+    volatile u32 *h=menu_header();
+    if(!services_in_app(h) || !ui_app_active(h)) return 0;
+    /* Exact GR IV SwitchModel IDs. The model uses phase 2 for held and
+       replaces a cardinal record with a diagonal when both contacts close. */
+    static const u8 ids[]={9,10,11,12,8,27,13,14,15,16,35,4,36,37};
+    static const u32 masks[]={1U<<GRKIT_APP_UP,1U<<GRKIT_APP_DOWN,1U<<GRKIT_APP_LEFT,1U<<GRKIT_APP_RIGHT,
+        1U<<GRKIT_APP_OK,1U<<GRKIT_APP_FN,
+        (1U<<GRKIT_APP_UP)|(1U<<GRKIT_APP_LEFT), (1U<<GRKIT_APP_UP)|(1U<<GRKIT_APP_RIGHT),
+        (1U<<GRKIT_APP_DOWN)|(1U<<GRKIT_APP_LEFT), (1U<<GRKIT_APP_DOWN)|(1U<<GRKIT_APP_RIGHT),
+        1U<<GRKIT_APP_ADJ,1U<<GRKIT_APP_DISP,1U<<GRKIT_APP_PLUS,1U<<GRKIT_APP_MINUS};
+    u32 held=0;
+    for(u32 i=0;i<sizeof(ids);++i)
+        if(*(const volatile u8 *)(DIAL_SWITCHES+DIAL_SWITCH_STATES+8U*ids[i])==2U) held|=masks[i];
+    return held;
+#else
+    return 0;
+#endif
+}
+
+__attribute__((used,noinline)) u32 grkit_export_app_clock(void) {
+#ifdef __arm__
+    u32 low, high;
+    __asm__ volatile("mrrc p15, 0, %0, %1, c14" : "=r"(low), "=r"(high));
+    return low;
+#else
+    return 0;
+#endif
+}
+
+/* The same photo scratch pool and reserve as canvas_pool_take().
+   Only the exact-image local profile offers the service. */
+__attribute__((used)) void *grkit_export_app_memory_take(u32 bytes) {
+#ifdef GRKIT_GRMOD_PROBE
+    if(!bytes || bytes > (10U << 20) || !services_in_app(menu_header())) return 0;
+    u32 pool=((u32 (*)(void))FW_IMAGE_POOL)(), total=0, largest=0;
+    if(!pool) return 0;
+    ((u32 (*)(u32,u32 *,u32 *,u32))FW_IMAGE_POOL_INFO)(pool,&total,&largest,CANVAS_POOL_KIND);
+    if(largest<bytes || largest-bytes<CANVAS_POOL_RESERVE) return 0;
+    return (void *)((u32 (*)(u32,u32,u32))FW_IMAGE_POOL_ALLOC)(pool,bytes,CANVAS_POOL_KIND);
+#else
+    (void)bytes; return 0;
+#endif
+}
+__attribute__((used)) void grkit_export_app_memory_give(void *block) {
+#ifdef GRKIT_GRMOD_PROBE
+    if(block && services_in_app(menu_header())) {
+        u32 pool=((u32 (*)(void))FW_IMAGE_POOL)();
+        if(pool) ((void (*)(u32,u32))FW_IMAGE_POOL_FREE)(pool,(u32)block);
+    }
+#else
+    (void)block;
+#endif
+}
+/* Pinned 1.21 AudioService WAV path; keep backing bytes resident until the
+   native completion callback clears its RIFF pointer. */
+#ifdef GRKIT_GRMOD_PROBE
+static u32 doom_audio_busy(u32 player,u32 phase,u32 mode,u32 conflict) {
+    return phase!=1U || WORD(player,0xfc) ||
+           ((mode==8U || mode==10U || mode==11U) && conflict==1U);
+}
+static u32 doom_audio_play(const void *wav,u32 bytes) {
+    volatile u32 *h=menu_header();
+    u32 addr=(u32)wav;
+    if(!services_in_app(h) || !ui_app_active(h)) return 0;
+    u32 gain=~0U, phase=~0U, mode=~0U, conflict=~0U, after=~0U;
+    u32 result=GRKIT_APP_AUDIO_BAD_CLIP;
+    if((addr&3U) || bytes<48U || bytes>38444U || (bytes&3U) ||
+       addr<0x54443000U || addr>0x55000000U-bytes) goto record;
+    const u32 *header=wav;
+    if(header[0]!=0x46464952U || header[1]!=bytes-8U || header[2]!=0x45564157U ||
+       header[3]!=0x20746d66U || header[4]!=16U || header[5]!=0x00020001U ||
+       header[6]!=48000U || header[7]!=192000U || header[8]!=0x00100004U ||
+       header[9]!=0x61746164U || header[10]!=bytes-44U) goto record;
+    /* Use only the initialized native player; never interrupt native sound. */
+    u32 player=WORD(0x5537ea50U,4);
+    result=GRKIT_APP_AUDIO_NO_PLAYER;
+    if((player&3U) || player<0x55000000U || player>0x60000000U-0x100U ||
+       !WORD(player,0xc0)) goto record;
+    phase=BYTE(player,0x35); mode=BYTE(player,0x36); conflict=BYTE(player,0x38);
+    result=GRKIT_APP_AUDIO_BUSY;
+    if(doom_audio_busy(player,phase,mode,conflict)) return result;
+    /* SoundModel::PlaySound applies the saved camera preference to the
+       driver before playback. Do the same; do not change that preference. */
+    u32 settings=CALL0(0x53241240U)();
+    if(!settings) { result=GRKIT_APP_AUDIO_NOT_STARTED; goto record; }
+    gain=CALL1(0x5329f6ecU)(settings);
+    if(!gain) { result=GRKIT_APP_AUDIO_CAMERA_MUTED; goto record; }
+    if(gain>20U) { result=GRKIT_APP_AUDIO_NOT_STARTED; goto record; }
+    CALL2(0x5379ca94U)(player,gain);
+    ((void (*)(u32,const void *))0x5379c738U)(player,wav);
+    after=BYTE(player,0x35);
+    result=after==5U ? GRKIT_APP_AUDIO_STARTED : GRKIT_APP_AUDIO_NOT_STARTED;
+record:;
+    /* Publish once per boot. RESIDENT.TTL, not the App task, writes the card. */
+    volatile u32 *log=services_word(h,SERVICES_DOOM_AUDIO);
+    if(!log[0]) {
+        log[1]=result; log[2]=gain; log[3]=phase; log[4]=mode;
+        log[5]=conflict; log[6]=after;
+        __atomic_store_n(log,1U,__ATOMIC_RELEASE);
+    }
+    return result;
+}
+#endif
+__attribute__((used)) u32 grkit_export_app_play_wav(const void *wav,u32 bytes) {
+#ifdef GRKIT_GRMOD_PROBE
+    return doom_audio_play(wav,bytes);
+#else
+    (void)wav; (void)bytes; return 0;
+#endif
+}
+#include "doom_audio.h"
+
+__attribute__((used)) u32 grkit_export_app_cart_file(u32 key,u32 slot,void *data,u32 bytes,u32 write) {
+#ifdef GRKIT_GRMOD_PROBE
+    volatile u32 *h=menu_header();
+    if(!services_in_app(h) || slot>1U || write>1U || !data || ((u32)data&31U) ||
+       bytes<32U || bytes>0x20020U || (bytes&31U)) return 0;
+    static const char hex[]="0123456789ABCDEF";
+    char path[]="C:\\GRKIT\\00000000.SV0";
+    for(u32 i=0;i<8U;++i) path[16U-i]=hex[(key>>(4U*i))&15U];
+    path[20]='0'+slot;
+    /* Stock save writer at 0x53ac5724 uses 0x102 (FAT create/write,
+       starting at byte zero). 0x301 truncates an existing file but cannot
+       create one. Fixed-length alternating slots don't require truncation. */
+    int file=((int (*)(const char *,u32,u32))FW_FILE_OPEN)(path,write ? 0x102U : 0,0);
+    if(file<=0) return 0;
+    u32 count=0;
+    int status;
+    if(write) status=((int (*)(int,const void *,u32,u32 *))0x53abf70cU)(file,data,bytes,&count);
+    else status=((int (*)(int,void *,u32,u32 *))0x53abf56cU)(file,data,bytes,&count);
+    int closed=((int (*)(int))FW_FILE_CLOSE)(file);
+    return !status && !closed && count==bytes;
+#else
+    (void)key; (void)slot; (void)data; (void)bytes; (void)write;
+    return 0;
+#endif
+}
+
+__attribute__((used)) u32 grkit_export_app_audio_pcm(const short *pcm,u32 level) {
+#ifdef GRKIT_GRMOD_PROBE
+    return doom_audio_stream(menu_header(),pcm,level);
+#else
+    (void)pcm; (void)level; return 0;
+#endif
+}
 #include "ui_keyboard.h"
 #include "modules.h"
 /* Only the still-viewfinder slot consults module state. Playback continues
@@ -311,7 +463,14 @@ static u32 private_mode(u32 controller) {
    without the GRKit root, as a native entry shows its values. MENU_ROWS_PIN
    holds the entry that shows, k + 1, or 0 for the GRKit entry. */
 static volatile u32 *pin_word(volatile u32 *h,u32 at) { return services_word(h,SERVICES_MENU+at); }
-static u32 pins(volatile u32 *h,u32 *pages) { return h[GRKIT_HOST_SERVICES/4] ? toolbar_pages(h,pages) : 0; }
+static u32 pins(volatile u32 *h,u32 *pages) {
+#ifdef GRKIT_GRMOD_PROBE
+    (void)h; (void)pages;
+    return 0;
+#else
+    return h[GRKIT_HOST_SERVICES/4] ? toolbar_pages(h,pages) : 0;
+#endif
+}
 /* The entry that shows in `controller`, k + 1, or 0. */
 static u32 pin_shown(u32 controller) {
     volatile u32 *h=menu_header();
@@ -335,10 +494,22 @@ static u32 parameters_available(u32 controller) {
        native Image Control type does not matter. */
     return parameters_row(menu_header()) && ADJ_MOVIE(controller)!=1;
 }
-/* Native slot indices stay in 0..4. The toolbar of a GRKit session has six
-   cells: the native ones, then GRKit, and a cell before GRKit for each
-   entry of a module (`entries`), so it starts further left. */
-static u32 toolbar_x(u32 entries,u32 slot) { return 415 - 50 * entries + 50 * slot; }
+/* Use extended members only on a target that explicitly defines the
+   layout. A version number alone cannot select these fields. */
+static AdjLayout adj_controller_layout(void) {
+#if defined(GRKIT_ADJ_EXTENDED_FRAMES) && defined(GRKIT_ADJ_EXTENDED_ICONS)
+    return adj_layout(1,ADJ_CELLS,ADJ_ICONS,GRKIT_ADJ_EXTENDED_FRAMES,GRKIT_ADJ_EXTENDED_ICONS);
+#else
+    return adj_layout(0,ADJ_CELLS,ADJ_ICONS,0,0);
+#endif
+}
+static u32 adj_native_slot_count(u32 controller) {
+    return ADJ_MOVIE(controller)==1 ? 5U : adj_controller_layout().count;
+}
+static u32 toolbar_x(u32 entries,u32 slot) {
+    AdjLayout layout=adj_controller_layout();
+    return adj_cell_x(layout.count,layout.pitch,1,entries,slot);
+}
 /* How far the title and the detail lines of ADJ move down below the cells
    (title_fit), and the room that the title keeps before the first cell. */
 #define TITLE_LOWER 60
@@ -353,14 +524,17 @@ static void toolbar_visible(u32 widget,u32 visible) {
     CALL2(FW_VIEW_SET_VISIBLE)(widget+0xf0,visible);
 }
 static void toolbar_layout(u32 controller,u32 expanded,u32 entries) {
-    u32 i, origin=expanded ? toolbar_x(entries,0) : 425, pitch=expanded ? 50 : 60, pin=pin_shown(controller);
-    for(i=0;i<5;++i) {
-        CALL2(FW_VIEW_SET_X)(WORD(controller,ADJ_CELLS+i*4),origin+pitch*i);
-        CALL2(FW_VIEW_SET_X)(WORD(controller,ADJ_ICONS+i*4),origin+pitch*i+5);
+    AdjLayout layout=adj_controller_layout();
+    u32 i, pin=pin_shown(controller), slot=BYTE(controller,ADJ_SLOT);
+    u32 nslots=adj_native_slot_count(controller);
+    for(i=0;i<layout.count;++i) {
+        u32 x=adj_cell_x(layout.count,layout.pitch,expanded,entries,i);
+        CALL2(FW_VIEW_SET_X)(WORD(controller,layout.frames+i*4),x);
+        CALL2(FW_VIEW_SET_X)(WORD(controller,layout.icons+i*4),x+5);
     }
-    CALL2(FW_VIEW_SET_X)(WORD(controller,ADJ_FRAME),expanded ?
-        toolbar_x(entries,private_mode(controller) ? (pin ? 4+pin : 5+entries) : BYTE(controller,ADJ_SLOT)) :
-        425+60*BYTE(controller,ADJ_SLOT));
+    if(expanded && private_mode(controller)) slot=layout.count+(pin ? pin-1 : entries);
+    else if(slot>=nslots) slot=nslots-1;
+    CALL2(FW_VIEW_SET_X)(WORD(controller,ADJ_FRAME),adj_cell_x(layout.count,layout.pitch,expanded,entries,slot));
 }
 static void pin_touch_0(u32 controller);
 static void pin_touch_1(u32 controller);
@@ -383,9 +557,12 @@ static u32 toolbar_cell(u32 controller,void (*touch)(u32),u32 icon_id) {
     widget=CALL1(FW_ALLOCATE)(0x1e8);
     if(!widget) return 0;
     icon=widget+0xf0;
-    CALL5(FW_LINE_VIEW_INIT)(widget,toolbar_x(0,5),5,50,50);
+    CALL5(FW_LINE_VIEW_INIT)(widget,665,5,50,50);
     CALL2(FW_LINE_VIEW_SET_STYLE)(widget,0x10);
-    CALL5(FW_ICON_VIEW_INIT)(icon,toolbar_x(0,5)+5,10,40,40);
+    CALL5(FW_ICON_VIEW_INIT)(icon,670,10,40,40);
+#ifdef GRKIT_GRMOD_PROBE
+    icon_id=GRMOD_PROBE_ICON;
+#endif
     CALL2(FW_ICON_VIEW_SET_ICON)(icon,icon_id);
     CALL2(FW_VIEW_SET_TOUCH)(icon,(u32)callback);
     CALL2(FW_VIEW_SET_TOUCHABLE)(icon,1);
@@ -416,6 +593,7 @@ static u32 pin_icon(volatile u32 *h,u32 page) {
    others. */
 static void pin_cells(volatile u32 *h,u32 controller,u32 shown) {
     u32 pages[MANAGE_PINS], n=shown ? pins(h,pages) : 0, k, widget;
+    u32 first=adj_controller_layout().count;
     if(!h[GRKIT_HOST_SERVICES/4]) return;
     for(k=0;k<MANAGE_PINS;++k) {
         widget=pin_word(h,MENU_ROWS_PIN_WIDGETS+4*k)[0];
@@ -426,8 +604,9 @@ static void pin_cells(volatile u32 *h,u32 controller,u32 shown) {
             pin_word(h,MENU_ROWS_PIN_WIDGETS+4*k)[0]=widget;
         }
         CALL2(FW_ICON_VIEW_SET_ICON)(widget+0xf0,pin_icon(h,pages[k]));
-        CALL2(FW_VIEW_SET_X)(widget,toolbar_x(n,5+k));
-        CALL2(FW_VIEW_SET_X)(widget+0xf0,toolbar_x(n,5+k)+5);
+        u32 x=toolbar_x(n,first+k);
+        CALL2(FW_VIEW_SET_X)(widget,x);
+        CALL2(FW_VIEW_SET_X)(widget+0xf0,x+5);
         toolbar_visible(widget,1);
     }
 }
@@ -449,7 +628,8 @@ static void title_fit(u32 controller,u32 entries) {
     volatile int *frame=(volatile int *)(title+VIEW_FRAME);
     if(!h[GRKIT_HOST_SERVICES/4] || !title) return;
     low=pin_word(h,MENU_ROWS_TITLE_LOW)[0];
-    lower=entries && frame[0]+(int)MENU_VIEW1(FW_STRING_VIEW_WIDTH,title)+TITLE_GAP>(int)toolbar_x(entries,0);
+    lower=(entries || adj_native_slot_count(controller)>5) &&
+        frame[0]+(int)MENU_VIEW1(FW_STRING_VIEW_WIDTH,title)+TITLE_GAP>(int)toolbar_x(entries,0);
     if(lower==low) return;
     title_move(title,lower ? TITLE_LOWER : -TITLE_LOWER);
     title_move(WORD(controller,ADJ_DETAIL),lower ? TITLE_LOWER : -TITLE_LOWER);
@@ -459,6 +639,9 @@ static void title_fit(u32 controller,u32 entries) {
 static void toolbar(u32 controller) {
     volatile u32 *h=menu_header();
     u32 widget=h[GRKIT_HOST_TOOLBAR_WIDGET/4], pages[MANAGE_PINS], entries;
+#ifdef GRKIT_GRMOD_PROBE
+    if(!module_pages(h)) return;
+#endif
     if(widget && h[GRKIT_HOST_TOOLBAR_OWNER/4]!=controller) return;
     if(ADJ_MOVIE(controller)==1) {
         if(widget) toolbar_visible(widget,0);
@@ -475,8 +658,8 @@ static void toolbar(u32 controller) {
     }
     entries=pins(h,pages);
     pin_cells(h,controller,1);
-    CALL2(FW_VIEW_SET_X)(widget,toolbar_x(entries,5+entries));
-    CALL2(FW_VIEW_SET_X)(widget+0xf0,toolbar_x(entries,5+entries)+5);
+    CALL2(FW_VIEW_SET_X)(widget,665);
+    CALL2(FW_VIEW_SET_X)(widget+0xf0,670);
     toolbar_visible(widget,1);
     toolbar_layout(controller,1,entries);
     title_fit(controller,entries);
@@ -657,6 +840,9 @@ static void render_step(u32 controller,u32 step) {
             /* Private icon IDs are resolved by the host's guarded icon adapter. */
             u32 owner=h[GRKIT_HOST_MENU_LEVEL/4]==MENU_ROOT ? root_module(h,index) : h[GRKIT_HOST_MODULE/4];
             u32 icon=module_icon(owner,menu_page(h,owner)->icon(h,index));
+#ifdef GRKIT_GRMOD_PROBE
+            if(icon>=0x7000U) icon=GRMOD_PROBE_ICON;
+#endif
             CALL2(FW_ROW_SET_ICON)(row,icon);
             CALL2(FW_ROW_SET_CHECK)(row,h[GRKIT_HOST_MENU_LEVEL/4]!=MENU_ROOT && module->checked(h,index));
         }
@@ -698,6 +884,7 @@ static void leave_module(volatile u32 *h) {
 static void leave(u32 controller) {
     volatile u32 *h=menu_header();
     if(!private_mode(controller)) return;
+    if(ui_app_active(h)) ui_close_adj(h);
     leave_module(h);
     h[GRKIT_HOST_MENU_LEVEL/4]=0; h[GRKIT_HOST_MENU_REBUILDING/4]=1;
     /* The preview of a recipe ends: GRKit leaves without OK. */
@@ -950,8 +1137,10 @@ A32_ENTRY void menu_viewfinder(u32 event) {
     volatile u32 *h=menu_header();
     if(!h[GRKIT_HOST_SERVICES/4]) return;
     if(event==VIEWFINDER_READY) {
+#ifndef GRKIT_GRMOD_PROBE
         persist_ready(h);
         dial_ready(h);
+#endif
     }
 }
 /* The text descriptor for `view` and text ID `id`, or 0 for the native text.
@@ -969,6 +1158,10 @@ static u32 develop_text(volatile u32 *h,u32 view,u32 id);
 #endif
 A32_ENTRY u32 menu_text_override(u32 view,u32 id) {
     volatile u32 *h=menu_header();
+#ifdef GRKIT_GRMOD_PROBE
+    (void)h; (void)view; (void)id;
+    return 0;
+#else
     u32 title=menu_parameter_title(view);
     if(title) return title;
     title=distance_text(h,id);
@@ -984,6 +1177,7 @@ A32_ENTRY u32 menu_text_override(u32 view,u32 id) {
         return menu_rows_text(h,view,id);
     }
     return settings_text(h,view,id);
+#endif
 }
 /* Fn on a root row or a module page with settings opens the native
    settings page where the target has one. The page returns to where it
@@ -1031,6 +1225,10 @@ static u32 fn_step(volatile u32 *h,u32 controller) {
     return 1;
 }
 static u32 open_settings(u32 controller) {
+#ifdef GRKIT_GRMOD_PROBE
+    (void)controller;
+    return 0;
+#else
     volatile u32 *h=menu_header();
     u32 module=settings_target(h,controller), root=h[GRKIT_HOST_MENU_LEVEL/4]==MENU_ROOT;
     if(module==MODULE_TOTAL) return 0;
@@ -1039,6 +1237,7 @@ static u32 open_settings(u32 controller) {
     h[GRKIT_HOST_RETURN/4]=RETURN_OPENING|(root ? RETURN_ROOT : 0);
     CALL3(FW_CHANGE_CONTROLLER)(controller,SETTINGS_SUBMENU,0x2000000);
     return 1;
+#endif
 }
 /* A settings entry has no intermediate choice page. */
 static u32 direct_settings_root(volatile u32 *h) {
@@ -1132,7 +1331,8 @@ static void native_slot(u32 controller,u32 slot) {
 }
 /* A touch on a native entry. */
 A32_ENTRY void menu_native_touch(u32 controller,u32 slot) {
-    if(private_mode(controller)) exit_commit(menu_header());
+    if(slot>=adj_native_slot_count(controller)) return;
+    if(private_mode(controller) && !ui_app_active(menu_header())) exit_commit(menu_header());
     native_slot(controller,slot);
 }
 A32_ENTRY void menu_exit(u32 controller) {
@@ -1140,15 +1340,14 @@ A32_ENTRY void menu_exit(u32 controller) {
     u32 in_grkit=private_mode(controller);
     /* The entry that showed: MENU on its page left it before the exit. */
     u32 pin=h[GRKIT_HOST_SERVICES/4] ? pin_word(h,MENU_ROWS_PIN)[0] : 0;
-    if(in_grkit) exit_commit(h);
+    if(in_grkit) { if(!ui_app_active(h)) exit_commit(h); }
     else if(h[GRKIT_HOST_ACTIVE/4] && h[GRKIT_HOST_SERVICES/4] &&
             native_ic_chosen(h[GRKIT_HOST_ADJ_IC_TYPE/4],MENU_NATIVE_IC_TYPE(),
                              CALL2(FW_ADJ_SLOT_TYPE)(controller,BYTE(controller,ADJ_SLOT))==ADJ_IC_SLOT_TYPE,
                              services_word(h,SERVICES_MENU+MENU_ROWS_CURRENT)[0]==SHOOTING_CONTROLLER))
         native_ic_selected(h);
-    /* A box of the UI service closes with ADJ, and a native screen that
-       waits to open does not open. */
-    ui_close(h);
+    /* ADJ boxes close here. A gallery-bound app no longer owns this view. */
+    ui_close_adj(h);
     ui_native_cancel(h);
     leave(controller);
     h[GRKIT_HOST_BACK_PENDING/4]=0;
@@ -1179,8 +1378,8 @@ A32_ENTRY void menu_exit(u32 controller) {
 }
 A32_ENTRY u32 menu_destroy(u32 controller) {
     volatile u32 *h=menu_header();
-    u32 widget=0, result, cells[MANAGE_PINS]={0}, k;
-    ui_close(h);
+    u32 widget=0, result, cells[MANAGE_PINS]={0}, k, app=ui_app_active(h);
+    ui_close_adj(h);
     ui_native_cancel(h);
     if(h[GRKIT_HOST_TOOLBAR_OWNER/4]==controller) {
         widget=h[GRKIT_HOST_TOOLBAR_WIDGET/4];
@@ -1199,8 +1398,8 @@ A32_ENTRY u32 menu_destroy(u32 controller) {
         }
     }
     if(h[GRKIT_HOST_MENU_CONTROLLER/4]==controller) {
-        /* A destroy without an exit keeps the highlighted row too. */
-        exit_commit(h);
+        /* Do not commit the launch row again while destroying an app. */
+        if(!app) exit_commit(h);
         h[GRKIT_HOST_MENU_CONTROLLER/4]=0; h[GRKIT_HOST_MENU_LEVEL/4]=0;
     }
     recipe_preview_show(h,RECIPE_NONE);
@@ -1217,6 +1416,7 @@ A32_ENTRY void menu_changed(u32 controller) {
     /* Restoration sets the level to native before rebuilding the list. */
     if(h[GRKIT_HOST_MENU_REBUILDING/4]) return;
     if(private_mode(controller)) {
+        if(ui_app_active(h)) return;
         u32 view=WORD(controller,ADJ_LIST);
         u32 next=list_start(h,view)+CALL1(FW_LIST_CURSOR)(view);
         if(next<count(h) && next!=h[GRKIT_HOST_MENU_CURSOR/4]) { h[GRKIT_HOST_MENU_CURSOR/4]=next; highlight(h); render(controller); }
@@ -1262,6 +1462,8 @@ A32_ENTRY u32 menu_event(u32 controller,const u16 *event) {
     if(back==2) return 0;
     /* A message, a confirm, or a progress box takes each key. */
     if(private_mode(controller) && ui_modal(h)) {
+        if(ui_app_active(h) && ((kind==EV_FN && BYTE(WORD((u32)event,4),0)!=FN_PRESS_ARG) ||
+                               (kind==EV_CONFIRM && after_adj_press(h)))) return 0;
         ui_event(h,kind,back==1);
         return 0;
     }
@@ -1293,7 +1495,7 @@ A32_ENTRY u32 menu_event(u32 controller,const u16 *event) {
         /* Right from the last native entry shows the first entry of a
            module, else GRKit; Left from the first one shows GRKit. */
         if(ADJ_MOVIE(controller)!=1 &&
-           ((kind==EV_RIGHT && BYTE(controller,ADJ_SLOT)==4) ||
+           ((kind==EV_RIGHT && BYTE(controller,ADJ_SLOT)==adj_native_slot_count(controller)-1) ||
             (kind==EV_LEFT && BYTE(controller,ADJ_SLOT)==0))) {
             u32 pages[MANAGE_PINS];
             if(kind==EV_RIGHT && pins(h,pages)) enter_pin(controller,0);
@@ -1355,26 +1557,18 @@ A32_ENTRY u32 menu_event(u32 controller,const u16 *event) {
         }
         if(pin && pin>1) { enter_pin(controller,pin-2); return 0; }
         if(!pin && kind==EV_LEFT && n) { enter_pin(controller,n-1); return 0; }
-        if(pin) {
-            u32 i;
-            for(i=0;i<5;++i) {
-                if(!CALL2(FW_ADJ_SLOT_TYPE)(controller,4-i)) continue;
-                native_slot(controller,4-i);
-                if(BYTE(controller,ADJ_SLOT)==4-i) break;
-            }
-            return 0;
-        }
-        leave(controller);
-        if(edge==3) {
-            u32 i;
-            for(i=0;i<5;++i) {
-                u32 slot=kind==EV_LEFT ? 4-i : i;
+        if(pin || edge==3) {
+            u32 i, nslots=adj_native_slot_count(controller);
+            leave(controller);
+            for(i=0;i<nslots;++i) {
+                u32 slot=pin || kind==EV_LEFT ? nslots-1-i : i;
                 if(!CALL2(FW_ADJ_SLOT_TYPE)(controller,slot)) continue;
                 native_slot(controller,slot);
                 if(BYTE(controller,ADJ_SLOT)==slot) break;
             }
             return 0;
         }
+        leave(controller);
         return advance ? menu_event_original(controller,event) : 0;
     }
     if(kind==EV_UP || kind==EV_DIAL_UP || kind==EV_DOWN || kind==EV_DIAL_DOWN) {
@@ -1397,7 +1591,11 @@ A32_ENTRY u32 menu_event(u32 controller,const u16 *event) {
        ADJ stays open on the page instead (ui_holds_page), as it does for a
        row whose page keeps it open (row_stays). */
     if(kind==EV_CONFIRM) {
-        u32 stays=row_stays(h), returns=confirm_returns(h,controller), close=confirm_selection(h);
+        u32 stays=row_stays(h), returns=confirm_returns(h,controller), close;
+        u32 offer=h[GRKIT_HOST_SERVICES/4] && h[GRKIT_HOST_MENU_LEVEL/4]==MENU_MODULE && !after_adj_press(h);
+        if(offer) ui_word(h,UI_APP_OFFER)[0]=1;
+        close=confirm_selection(h);
+        if(offer) ui_word(h,UI_APP_OFFER)[0]=0;
         if(close && (stays || ui_holds_page(h))) close=0;
         else if(close && returns && menu_back(h)) close=0;
         if(close) {

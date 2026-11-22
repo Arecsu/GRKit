@@ -16,7 +16,7 @@ use anyhow::{ensure, Context, Result};
 use firmware::sha256;
 pub use firmware::verify_firmware;
 use grkit_core::{
-    runtime::{icon_stride, runtime_files_with},
+    runtime::{runtime_files_local, runtime_files_with},
     Files,
 };
 use serde_json::{json, Value};
@@ -438,8 +438,18 @@ fn build_image(
             path(&object)?,
         ],
     )?;
-    let fast = fastboot::files(tools, &objects, &runtime, image.target.name)?;
-    let files = runtime_files_with(&fs::read(binary)?, &fast, icon_stride(image.target.name)?);
+    let fast = if image.target.is_grmod_probe() {
+        Files::new()
+    } else {
+        fastboot::files(tools, &objects, &runtime, image.target.name)?
+    };
+    let binary = fs::read(binary)?;
+    let stride = image.target.icon_stride()?;
+    let files = if image.target.is_grmod_probe() {
+        runtime_files_local(&binary, stride)
+    } else {
+        runtime_files_with(&binary, &fast, stride)
+    };
     ensure!(
         !files
             .values()

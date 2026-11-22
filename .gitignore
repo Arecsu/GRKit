@@ -8,4 +8,16 @@
 *.bin
 *.raw
 *.zip
+
+# Local game data, saves, and compiled modules (which can embed ROMs or WADs).
+*.[gG][bB]
+*.[gG][bB][cC]
+*.[wW][aA][dD]
+*.[wW][aA][dD].[gG][zZ]
+*.[sS][aA][vV]
+*.[sS][vV][01]
+*.[gG][rR][mM]
+*.objects/
+__pycache__/
+
 .DS_Store

@@ -26,6 +26,29 @@
 menu_header:
     ldr r0, =GRKIT_HEADER_REFERENCE
     bx lr
+#ifdef HOOK_APP_GALLERY_DRAW
+.global app_gallery_draw
+.type app_gallery_draw, %function
+app_gallery_draw:
+    /* In Controller::Draw, r8 owns the Canvas::Draw call in r0. */
+    mov r1, r8
+    b menu_app_gallery_draw
+#endif
+#ifdef HOOK_APP_GALLERY_INPUT
+.global app_gallery_input
+.type app_gallery_input, %function
+app_gallery_input:
+    push {r0-r3, r12, lr}
+    mov r0, r7
+    mov r1, r4
+    bl menu_app_gallery_input
+    cmp r0, #0
+    pop {r0-r3, r12, lr}
+    ldrheq r6, [r4]
+    ldreq pc, =HOOK_APP_GALLERY_INPUT+4
+    ldr pc, =0x53184f38
+    .ltorg
+#endif
 .global menu_text_measure
 .type menu_text_measure, %function
 menu_text_measure:
@@ -326,6 +349,10 @@ NATIVE_TOUCH 1
 NATIVE_TOUCH 2
 NATIVE_TOUCH 3
 NATIVE_TOUCH 4
+/* The local verified GRMod profile also has two appended touch thunks.
+   The stock builder never installs these entries. */
+NATIVE_TOUCH 5
+NATIVE_TOUCH 6
 
 #ifdef HOOK_MENU_VIEWFINDER_ICON
 /* Preserve the native mapper, then substitute the active private still icon. */

@@ -123,8 +123,8 @@ fn compile_with(
         "-Werror=undefined-internal",
         // The harness links the code without the firmware symbols.
         "-DGRKIT_HOST_ADDRESSES",
-        target,
     ]);
+    command.args(target.split_ascii_whitespace());
     if let Some(include) = include {
         command.arg("-I").arg(include);
     }
@@ -648,7 +648,30 @@ int main(void) {
 }
 
 #[test]
+fn gallery_app_waits_for_native_mode_and_requires_a_held_menu() {
+    let Some(compiler) = compiler() else { return };
+    let temporary = tempfile::tempdir().unwrap();
+    let executable = temporary.path().join("playback_app_contract");
+    compile(
+        &compiler,
+        &root().join("tests/runtime/playback_app_contract.c"),
+        &executable,
+        &[],
+    );
+    checked(&mut Command::new(&executable));
+}
+
+#[test]
 fn native_menu_contract_preserves_events_icons_and_empty_catalog() {
+    native_menu_contract(None);
+}
+
+#[test]
+fn extended_adj_geometry_uses_seven_slots_and_restores_fixed_mode() {
+    native_menu_contract(Some("-DGRKIT_TEST_SEVEN_ADJ"));
+}
+
+fn native_menu_contract(extended_flag: Option<&str>) {
     let Some(compiler) = compiler() else {
         return;
     };
@@ -665,7 +688,17 @@ fn native_menu_contract_preserves_events_icons_and_empty_catalog() {
     )
     .unwrap();
     // The harness gives the behavior of each target where it differs.
-    for (index, target) in targets().iter().enumerate() {
+    let stock = targets();
+    let extended = format!(
+        "-DGRKIT_TARGET_GR4_121 {}",
+        extended_flag.unwrap_or_default()
+    );
+    let tests = if extended_flag.is_some() {
+        vec![extended]
+    } else {
+        stock
+    };
+    for (index, target) in tests.iter().enumerate() {
         let executable = temporary.path().join(format!("menu_contract_{index}"));
         compile_with(
             target,

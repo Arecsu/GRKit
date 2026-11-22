@@ -340,12 +340,33 @@ static int relocation_partial(void)
     dropped_points = dropped;
     return 1;
 }
+#ifdef GRMOD_PROBE_OCCUPIED_END
+#include "install_digest.h"
+static int grmod_probe_check_image(void)
+{
+    u32 actual[8];
+    digest_sha256(at(RELOCATION_RTOS_BASE), GRMOD_PROBE_OCCUPIED_END-RELOCATION_RTOS_BASE, actual);
+    for (u32 i=0; i<8; ++i) if (actual[i]!=grmod_probe_sha256[i]) return 0;
+    return 1;
+}
+#endif
+
 static int relocate(void)
 {
     prepare_relocation();
     dropped_points = 0;
+#ifdef GRMOD_PROBE_OCCUPIED_END
+    if (!grmod_probe_check_image()) return STATUS_PROBE_IMAGE_MISMATCH;
+    relocation.occupied_end = GRMOD_PROBE_OCCUPIED_END;
+    relocation.hint = 0;
+    relocation.optional = 0;
+    if (!relocation_resolve(&relocation_tables, &relocation)) return STATUS_RELOCATION;
+    for (u32 i=0; i<RELOCATION_SYMBOL_COUNT; ++i)
+        if (relocated[i]!=relocation_symbols[i]) return STATUS_RELOCATION;
+#else
     if (!relocation_resolve(&relocation_tables, &relocation) && !relocation_partial()) return STATUS_RELOCATION;
     keep_relocation();
+#endif
     /* Patched firmware can keep data after the image end that the startup
        literals give, where the private code goes. */
     for (u32 i = 0; i < GUARD_PAIR_COUNT; ++i) {
@@ -1074,6 +1095,10 @@ __attribute__((used)) void start(u32 *stack)
     if (argc == 2 && text_equal(argv[1], "--known")) mode = INSTALL_KNOWN;
     else if (argc == 2 && text_equal(argv[1], "--try")) mode = INSTALL_TRY;
     int installing = argc == 2 && (mode != INSTALL_LAST || text_equal(argv[1], "--install"));
+#ifdef GRMOD_PROBE_OCCUPIED_END
+    /* The local probe is a standalone runtime. Never use version matching. */
+    if (mode != INSTALL_LAST) installing = 0;
+#endif
     if (argc == 2 && text_equal(argv[1], "--scan")) status = scan();
     else if (installing
 #ifdef MODULE_DIAGNOSTICS

@@ -606,8 +606,14 @@ static u32 root_order(volatile u32 *h,u32 *order) {
             t=order[j]; order[j]=order[j-1]; order[j-1]=t;
         }
     }
-    order[n]=SWITCH_MODULE; order[n+1]=MANAGE_MODULE; order[n+2]=ABOUT_MODULE;
+    order[n]=SWITCH_MODULE;
+#ifdef GRKIT_GRMOD_PROBE
+    /* The probe has no authority over GRMod's native Settings menus. */
+    return n+1;
+#else
+    order[n+1]=MANAGE_MODULE; order[n+2]=ABOUT_MODULE;
     return n+3;
+#endif
 }
 /* The module of a root row, or of the last row for a row past the end. */
 static u32 root_module(volatile u32 *h,u32 row) {

@@ -114,7 +114,7 @@ pub struct Hook {
 pub fn hooks(target: &Target) -> Result<Vec<Hook>> {
     let layout = target.layout;
     let family = target.family;
-    let hooks = family
+    let mut hooks = family
         .hooks
         .iter()
         .map(|spec| {
@@ -145,6 +145,28 @@ pub fn hooks(target: &Target) -> Result<Vec<Hook>> {
             target.name,
             family.name
         );
+    }
+    if target.is_grmod_probe() {
+        static AUDIO: HookSpec = bl("menu_doom_audio_done", Part::Menu, Point::MenuPage);
+        static GALLERY_DRAW: HookSpec = bl("app_gallery_draw", Part::Menu, Point::MenuPage);
+        static GALLERY_INPUT: HookSpec = b("app_gallery_input", Part::Menu, Point::MenuPage);
+        hooks.extend([
+            Hook {
+                spec: &AUDIO,
+                address: 0x5379de8c,
+                stock: "63ffffeb",
+            },
+            Hook {
+                spec: &GALLERY_DRAW,
+                address: 0x531848b0,
+                stock: "473410eb",
+            },
+            Hook {
+                spec: &GALLERY_INPUT,
+                address: 0x53184ea0,
+                stock: "b060d4e1",
+            },
+        ]);
     }
     Ok(hooks)
 }
@@ -314,8 +336,34 @@ fn part_hooks(body: &FirmwareImage, part: Part) -> Result<Vec<Hook>> {
     Ok(hooks(body.target)?
         .into_iter()
         .filter(|hook| hook.spec.part == part)
+        .filter(|hook| {
+            !body.target.is_grmod_probe() || GRMOD_PROBE_HOOKS.contains(&hook.spec.symbol)
+        })
         .collect())
 }
+
+// An app-only profile: native menus, icon catalog, and processing stay with GRMod.
+const GRMOD_PROBE_HOOKS: &[&str] = &[
+    "menu_doom_audio_done",
+    "app_gallery_draw",
+    "app_gallery_input",
+    "menu_native_touch_0",
+    "menu_native_touch_1",
+    "menu_native_touch_2",
+    "menu_native_touch_3",
+    "menu_native_touch_4",
+    "menu_destroy",
+    "menu_refresh",
+    "menu_event",
+    "menu_exit",
+    "menu_changed",
+    "menu_apply",
+    "menu_tick_type",
+    "menu_text_measure",
+    "menu_text_draw",
+    "framing_canvas",
+    "framing_children",
+];
 
 pub fn processing(
     directory: &Path,
@@ -407,7 +455,12 @@ pub fn menu(
                 "-o",
                 path(&object)?,
             ])
-            .chain(target_flags(layout)),
+            .chain(target_flags(layout))
+            .chain(
+                body.target
+                    .is_grmod_probe()
+                    .then_some("-DGRKIT_GRMOD_PROBE"),
+            ),
     )?;
     run(
         &tools.clang,
@@ -439,6 +492,40 @@ pub fn menu(
         (Point::Tuning, layout.instruction_patches),
         part_hooks(body, Part::Menu)?,
     )?;
+    if body.target.is_grmod_probe() {
+        // These two thunks lie in GRMod's appended code, outside the stock
+        // relocation windows. The exact-image installer verifies the full
+        // image and all pinned symbols before applying either patch.
+        for (symbol, address, expected) in [
+            (
+                "menu_native_touch_5",
+                0x5443c7b0,
+                "fc31d0e5050053e31eff2f010510a0e33113b6ea",
+            ),
+            (
+                "menu_native_touch_6",
+                0x5443c7d0,
+                "fc31d0e5060053e31eff2f010610a0e32913b6ea",
+            ),
+        ] {
+            let bytes = hex::decode(expected)?;
+            ensure!(
+                body.read(address, bytes.len())? == bytes,
+                "GRMod touch thunk changed: {symbol}"
+            );
+            let offset = component
+                .symbols
+                .get(symbol)
+                .with_context(|| format!("Missing {symbol}"))?;
+            component.patches.push(Patch {
+                address,
+                before: bytes[..4].to_vec(),
+                after: branch(address, base + *offset, 14)?.to_vec(),
+                points: Point::MenuPage.bit(),
+                site: None,
+            });
+        }
+    }
     Ok(component)
 }
 
@@ -484,7 +571,12 @@ pub fn framing(
                     "-o",
                     path(object)?,
                 ])
-                .chain(target_flags(layout)),
+                .chain(target_flags(layout))
+                .chain(
+                    body.target
+                        .is_grmod_probe()
+                        .then_some("-DGRKIT_GRMOD_PROBE"),
+                ),
         )?;
     }
     let mut component = linked_component(

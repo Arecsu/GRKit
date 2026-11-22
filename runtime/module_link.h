@@ -71,7 +71,18 @@ static int grm_parse(const u8 *file, u32 size, struct grm_module *m)
     /* The tiles that follow the file. Before ABI 2.3 this word is 0. */
     m->tile_count = grm_word(file + 60);
     if (m->tile_count > GRM_TILES) return GRM_BAD_FILE;
-    if (m->code_size > GRM_MAX_SEGMENT || m->data_size > GRM_MAX_SEGMENT || m->bss_size > GRM_MAX_SEGMENT ||
+    u32 code_limit = GRM_MAX_SEGMENT, data_limit = GRM_MAX_SEGMENT, bss_limit = GRM_MAX_SEGMENT;
+#ifdef GRMOD_PROBE_OCCUPIED_END
+    const char *id = m->id;
+    if ((id[0] == 'D' && id[1] == 'O' && id[2] == 'O' && id[3] == 'M' && !id[4]) ||
+        (id[0] == 'G' && id[1] == 'A' && id[2] == 'M' && id[3] == 'E' && id[4] == 'B' &&
+         id[5] == 'O' && id[6] == 'Y' && !id[7])) {
+        code_limit = GRM_DOOM_CODE;
+        data_limit = GRM_DOOM_DATA;
+        bss_limit = GRM_DOOM_BSS;
+    }
+#endif
+    if (m->code_size > code_limit || m->data_size > data_limit || m->bss_size > bss_limit ||
         (m->code_size | m->data_size | m->bss_size | names) & 3 ||
         m->code_relocations > GRM_MAX_SEGMENT / 4 || m->data_relocations > GRM_MAX_SEGMENT / 4 ||
         m->imports > GRM_MAX_SEGMENT / 4 || names > GRM_MAX_SEGMENT) return GRM_BAD_FILE;

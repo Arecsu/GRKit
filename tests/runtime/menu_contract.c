@@ -10,6 +10,19 @@
 #undef ADJ_MOVIE
 static unsigned test_movie;
 #define ADJ_MOVIE(controller) ((void)(controller), test_movie)
+#ifdef GRKIT_TEST_SEVEN_ADJ
+#define GRKIT_ADJ_EXTENDED_FRAMES 0x294U
+#define GRKIT_ADJ_EXTENDED_ICONS 0x2b4U
+static unsigned adj_x_calls, adj_x_views[15], adj_x_positions[15];
+static unsigned record_adj_x(unsigned view,unsigned x) {
+    assert(adj_x_calls < 15);
+    adj_x_views[adj_x_calls]=view;
+    adj_x_positions[adj_x_calls++]=x;
+    return 0;
+}
+#undef FW_VIEW_SET_X
+#define FW_VIEW_SET_X record_adj_x
+#endif
 #undef MENU_FRAMING_REQUEST
 static unsigned framing_requests, requested_crop;
 static unsigned record_framing_request(void);
@@ -161,6 +174,14 @@ static unsigned level_calls, level_screen, level_mode;
 #define MENU_LEVEL_ALARM(screen,mode) (++level_calls, level_screen = (screen), level_mode = (mode))
 static unsigned preview_invalidations, preview_invalidated;
 #define MENU_PREVIEW_INVALIDATE(view) (++preview_invalidations, preview_invalidated = (view))
+#define UI_APP_REDRAW(view) MENU_PREVIEW_INVALIDATE(view)
+static unsigned app_timer_id, app_timer_fail, app_timer_cancelled;
+#define UI_APP_SESSION_TIMER() (app_timer_fail ? 0U : ++app_timer_id)
+#define UI_APP_CANCEL_TIMER(id) ((void)((id) && (app_timer_cancelled = (id))))
+static void app_invoke1(unsigned fn,unsigned a);
+static void app_invoke2(unsigned fn,unsigned a,unsigned b);
+#define SERVICES_INVOKE1(fn,a) app_invoke1(fn,a)
+#define SERVICES_INVOKE2(fn,a,b) app_invoke2(fn,a,b)
 /* The text view of each row of a long value page widens after its draw. */
 static unsigned row_text_fitted;
 #define MENU_ROW_TEXT_FIT(view) (row_text_fitted = (view))
@@ -831,10 +852,20 @@ static void icons_toolbar_and_edges_map_their_ids(void)
     assert(menu_icon(0x7ffe) == 0x59003000);
     /* The Version icon follows the GRKit icon in chunk 0. */
     assert(menu_icon(GRKIT_ICON_VERSION) == 0x59003000 + GRKIT_ICON_STRIDE);
-    assert(toolbar_x(0, 0) == 415 && toolbar_x(0, 5) == 665);
+    AdjLayout native=adj_controller_layout();
+    assert(toolbar_x(0, 0) == 665 - 50*native.count);
+    assert(toolbar_x(0, native.count) == 665);
+    /* A seven-slot still layout has a 52-pixel native pitch. GRKit and
+       pinned cells fit without changing the right edge of the strip. */
+    assert(adj_cell_x(7,52,0,0,0) == 353 && adj_cell_x(7,52,0,0,6) == 665);
+    assert(adj_cell_x(7,52,1,0,0) == 315 && adj_cell_x(7,52,1,0,7) == 665);
+    assert(adj_cell_x(7,52,1,4,0) == 115 && adj_cell_x(7,52,1,4,11) == 665);
+    assert(adj_wrap_edge(1,0,4,5,0) == 0 && adj_wrap_edge(1,0,6,0,0) == 2);
+    assert(adj_wrap_edge(0,1,1,6,0) == 1 && adj_wrap_edge(0,1,1,6,1) == 0);
     /* Two entries of modules move the native cells left by two cells: the
        entries take x 565 and 615, and GRKit stays at the right edge. */
-    assert(toolbar_x(2, 0) == 315 && toolbar_x(2, 5) == 565 && toolbar_x(2, 6) == 615 && toolbar_x(2, 7) == 665);
+    assert(toolbar_x(2, 0) == 665 - 50*(native.count+2) && toolbar_x(2, native.count) == 565 &&
+           toolbar_x(2, native.count+1) == 615 && toolbar_x(2, native.count+2) == 665);
     assert(menu_icon(0x7fff) == 0x59001000);
     assert(menu_icon(0x166) == 0);
     assert(menu_icon(0x8005) == 0);
@@ -5985,8 +6016,127 @@ static void the_end_of_a_session_counts_a_module_that_no_export_holds(void)
     h[GRKIT_HOST_MENU_LEVEL / 4] = 0;
 }
 
+static unsigned app_actions, app_action, app_ticks, app_closes;
+static void app_input(u32 action,u32 arg) {
+    assert(arg == 27U && services_in_app(test_header));
+    ++app_actions; app_action = action;
+}
+static void app_tick(u32 arg) {
+    assert(arg == 27U && services_in_app(test_header));
+    ++app_ticks;
+}
+static void app_closed(u32 arg) {
+    assert(arg == 27U && services_in_app(test_header) && !ui_app_active(test_header));
+    ++app_closes;
+}
+static void app_invoke1(unsigned fn,unsigned a) {
+    if(fn==(u32)(uintptr_t)app_tick) app_tick(a);
+    else if(fn==(u32)(uintptr_t)app_closed) app_closed(a);
+    else ((void (*)(u32))(uintptr_t)fn)(a);
+}
+static void app_invoke2(unsigned fn,unsigned a,unsigned b) {
+    if(fn==(u32)(uintptr_t)app_input) app_input(a,b);
+    else ((void (*)(u32,u32))(uintptr_t)fn)(a,b);
+}
+static void adj_app_sessions_cleanup_and_do_not_reuse_stale_timers(void) {
+    volatile u32 *h = test_header;
+    u32 timer, stale;
+    dial_reset();
+    h[GRKIT_HOST_MENU_CONTROLLER/4] = ADJ_A;
+    h[GRKIT_HOST_MENU_LEVEL/4] = MENU_MODULE;
+    WORD(ADJ_A,ADJ_CANVAS) = 0x5a000000;
+    app_actions = app_ticks = app_closes = preview_invalidations = test_movie = 0;
+    app_timer_id = 0x30000;
+    assert(!grkit_export_ui_app_start(app_input,app_tick,app_closed,27));
+    *services_word(h,SERVICES_APP) = 1;
+    assert(!grkit_export_ui_app_start(app_input,app_tick,app_closed,27));
+    *ui_word(h,UI_APP_OFFER) = 1;
+    app_timer_fail = 1;
+    assert(!grkit_export_ui_app_start(app_input,app_tick,app_closed,27));
+    assert(!ui_modal(h) && !app_closes);
+    app_timer_fail = 0;
+    assert(grkit_export_ui_app_start(app_input,app_tick,app_closed,27));
+    assert(!grkit_export_ui_app_start(app_input,app_tick,app_closed,27));
+    assert(ui_modal(h) && ui_holds_page(h));
+    *ui_word(h,UI_APP_OFFER) = 0;
+    *services_word(h,SERVICES_APP) = 0;
+    timer = *ui_word(h,UI_TIMER);
+    ui_event(h,EV_RIGHT,0);
+    assert(app_actions == 1 && app_action == GRKIT_APP_RIGHT);
+    ui_event(h,EV_DIAL_UP,0);
+    assert(app_actions == 2 && app_action == GRKIT_APP_VOLUME_UP);
+    ui_event(h,EV_DIAL_DOWN,0);
+    assert(app_actions == 3 && app_action == GRKIT_APP_VOLUME_DOWN);
+    ui_event(h,EV_ADJ_PRESS,0);
+    assert(app_actions == 4 && app_action == GRKIT_APP_ADJ);
+    ui_timer_fired(0,timer);
+    assert(app_ticks == 1 && preview_invalidations == 1 && preview_invalidated == 0x5a000000);
+    stale = *ui_word(h,UI_TIMER);
+    assert(stale && stale != timer);
+    ui_event(h,EV_SWITCH,1);
+    assert(app_timer_cancelled == stale && !ui_modal(h) && app_closes == 1);
+    assert(!*ui_word(h,UI_PARENT) && preview_invalidations == 2);
+    ui_timer_fired(0,stale);
+    ui_close(h);
+    assert(app_ticks == 1 && app_closes == 1);
+    *services_word(h,SERVICES_APP) = 1;
+    *ui_word(h,UI_APP_OFFER) = 1;
+    assert(grkit_export_ui_app_start(app_input,app_tick,app_closed,27));
+    *ui_word(h,UI_APP_OFFER) = 0;
+    *services_word(h,SERVICES_APP) = 0;
+    timer = *ui_word(h,UI_TIMER);
+    WORD(ADJ_A,ADJ_CANVAS) = 0;
+    ui_timer_fired(0,timer);
+    assert(!ui_modal(h) && app_closes == 2 && app_ticks == 1 && preview_invalidations == 2);
+    dial_reset();
+}
+
+#ifdef GRKIT_TEST_SEVEN_ADJ
+static void seven_slot_controller_moves_the_actual_views(void)
+{
+    dial_reset();
+    AdjLayout native=adj_controller_layout();
+    assert(native.count==7 && native.pitch==52);
+    assert(native.frames==GRKIT_ADJ_EXTENDED_FRAMES && native.icons==GRKIT_ADJ_EXTENDED_ICONS);
+    /* Make the first five and last two independently observable. The
+       official five-slot frame/icon members are not the extended arrays. */
+    for(u32 k=0;k<7;++k) {
+        WORD(ADJ_A,native.frames+4*k)=100+k;
+        WORD(ADJ_A,native.icons+4*k)=200+k;
+    }
+    WORD(ADJ_A,ADJ_FRAME)=300;
+    BYTE(ADJ_A,ADJ_SLOT)=6;
+    test_movie=0;
+    assert(adj_native_slot_count(ADJ_A)==7);
+    adj_x_calls=0;
+    toolbar_layout(ADJ_A,1,0);
+    assert(adj_x_calls==15 && adj_x_views[0]==100 && adj_x_positions[0]==315);
+    assert(adj_x_views[12]==106 && adj_x_positions[12]==615);
+    assert(adj_x_views[13]==206 && adj_x_positions[13]==620);
+    assert(adj_x_views[14]==300 && adj_x_positions[14]==615);
+    adj_x_calls=0;
+    toolbar_layout(ADJ_A,0,0);
+    assert(adj_x_calls==15 && adj_x_positions[0]==353 && adj_x_positions[14]==665);
+    test_movie=1;
+    assert(adj_native_slot_count(ADJ_A)==5);
+    /* Fixed mode still has the larger object, but cannot select extra slots. */
+    adj_x_calls=0;
+    toolbar_layout(ADJ_A,0,0);
+    assert(adj_x_calls==15 && adj_x_positions[0]==353 && adj_x_positions[14]==561);
+    menu_native_touch(ADJ_A,5);
+    assert(adj_x_calls==15);
+    test_movie=0;
+    dial_reset();
+}
+#endif
+
 int main(void)
 {
+#ifdef GRKIT_TEST_SEVEN_ADJ
+    seven_slot_controller_moves_the_actual_views();
+    return 0;
+#endif
+    adj_app_sessions_cleanup_and_do_not_reuse_stale_timers();
     crops_name_the_focal_lengths_of_the_lens();
     fn_steps_the_setting_of_its_row();
     registered_icons_use_committed_values_and_restore_the_native_slot();

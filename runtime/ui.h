@@ -24,6 +24,7 @@
    The keyboard of the camera follows in runtime/ui_keyboard.h. The includer
    is runtime/menu.c, before the menu pages that show the boxes. */
 #include "services.h"
+#include "sdk/grkit_app.h"
 /* The menu code that leaves the GRKit page for a native screen
    (runtime/menu.c). */
 static void leave(u32 controller);
@@ -42,6 +43,8 @@ static void leave(u32 controller);
 #define UI_VIEW_SLIDER 0x16U
 /* A message with two buttons of other texts (ui_choice). */
 #define UI_CHOICE 7U
+#define UI_APP_INPUT UI_CHANGED
+#define UI_APP_TICK UI_VALUE
 
 static volatile u32 *ui_word(volatile u32 *h,u32 offset) { return services_word(h,SERVICES_UI+offset); }
 
@@ -111,16 +114,119 @@ static void ui_remove(u32 parent,u32 view) {
 }
 
 /* ---- The box -------------------------------------------------------------- */
-/* Close the box without a callback: ADJ exit, or a box that ends. */
+static u32 ui_app_active(volatile u32 *h) {
+    return h[GRKIT_HOST_SERVICES/4] && ui_word(h,UI_MODE)[0]==UI_APP_SESSION;
+}
+#ifdef GRKIT_GRMOD_PROBE
+static volatile u32 *playback_state(volatile u32 *h) { return services_word(h,SERVICES_PLAYBACK_APP); }
+static void playback_offer(volatile u32 *h);
+static __attribute__((noinline)) u32 playback_tick(volatile u32 *h,u32 fn);
+static u32 app_menu_exit_held(volatile u32 *h);
+#endif
+#ifndef UI_APP_CANCEL_TIMER
+#define UI_APP_CANCEL_TIMER(id) ui_timer_cancel(id)
+#endif
+/* ADJ exit closes a box silently, but an app receives its cleanup callback. */
 static void ui_close(volatile u32 *h) {
+    u32 done=0, arg=0;
     if(!h[GRKIT_HOST_SERVICES/4]) return;
-    ui_timer_cancel(ui_word(h,UI_TIMER)[0]);
+    if(ui_app_active(h)) {
+        done=ui_word(h,UI_DONE)[0]; arg=ui_word(h,UI_ARG)[0];
+        ui_word(h,UI_APP_INPUT)[0]=ui_word(h,UI_APP_TICK)[0]=0;
+        ui_word(h,UI_DONE)[0]=ui_word(h,UI_ARG)[0]=0;
+#ifdef GRKIT_GRMOD_PROBE
+        volatile u32 *pb=playback_state(h);
+        for(u32 i=0;i<PB_WORDS;++i) pb[i]=0;
+#endif
+    }
+    if(done) UI_APP_CANCEL_TIMER(ui_word(h,UI_TIMER)[0]);
+    else ui_timer_cancel(ui_word(h,UI_TIMER)[0]);
     ui_word(h,UI_TIMER)[0]=0;
     ui_remove(ui_word(h,UI_PARENT)[0],ui_word(h,UI_BAR)[0]);
     ui_remove(ui_word(h,UI_PARENT)[0],ui_word(h,UI_VIEW)[0]);
     ui_word(h,UI_BAR)[0]=ui_word(h,UI_VIEW)[0]=ui_word(h,UI_PARENT)[0]=0;
     ui_word(h,UI_MODE)[0]=UI_NONE;
+    if(done) services_finish1(h,done,arg);
 }
+
+/* Adj teardown must discard its view, but not the in-flight gallery app. */
+static void ui_close_adj(volatile u32 *h) {
+#ifdef GRKIT_GRMOD_PROBE
+    if(ui_app_active(h)) {
+        u32 phase=playback_state(h)[PB_PHASE];
+        if(phase==PB_WAIT || phase==PB_ACTIVE) { ui_word(h,UI_PARENT)[0]=0; return; }
+    }
+#endif
+    ui_close(h);
+}
+#ifndef UI_APP_REDRAW
+#define UI_APP_REDRAW(canvas) CALL1(FW_VIEW_INVALIDATE)(canvas)
+#endif
+#ifndef UI_APP_SESSION_TIMER
+#define UI_APP_SESSION_TIMER() ui_timer_start(GRKIT_APP_TICK_MS)
+#endif
+__attribute__((used)) u32 grkit_export_ui_app_start(void (*input)(u32,u32),void (*tick)(u32),
+                                                    void (*closed)(u32),u32 arg) {
+    volatile u32 *h=menu_header();
+    u32 controller, canvas, timer;
+    if(!services_in_app(h) || !ui_word(h,UI_APP_OFFER)[0] || !input || !tick || !closed ||
+       ui_word(h,UI_MODE)[0]!=UI_NONE || ui_word(h,UI_NATIVE)[0]) return 0;
+    controller=h[GRKIT_HOST_MENU_CONTROLLER/4];
+    if(!controller || !h[GRKIT_HOST_MENU_LEVEL/4] || ADJ_MOVIE(controller)==1) return 0;
+    canvas=WORD(controller,ADJ_CANVAS);
+    if(!canvas) return 0;
+    timer=UI_APP_SESSION_TIMER();
+    if(!timer) return 0;
+    ui_word(h,UI_MODE)[0]=UI_APP_SESSION;
+    ui_word(h,UI_TIMER)[0]=timer; ui_word(h,UI_PARENT)[0]=canvas;
+    ui_word(h,UI_APP_INPUT)[0]=(u32)input; ui_word(h,UI_APP_TICK)[0]=(u32)tick;
+    ui_word(h,UI_DONE)[0]=(u32)closed; ui_word(h,UI_ARG)[0]=arg;
+#ifdef GRKIT_GRMOD_PROBE
+    playback_offer(h);
+#endif
+    return 1;
+}
+static void ui_app_tick(volatile u32 *h) {
+    u32 controller=h[GRKIT_HOST_MENU_CONTROLLER/4], canvas=ui_word(h,UI_PARENT)[0];
+    u32 fn=ui_word(h,UI_APP_TICK)[0];
+#ifdef GRKIT_GRMOD_PROBE
+    if(playback_tick(h,fn)) return;
+#endif
+    if(!controller || !h[GRKIT_HOST_MENU_LEVEL/4] || WORD(controller,ADJ_CANVAS)!=canvas ||
+       ADJ_MOVIE(controller)==1 || services_suspended(h,fn)) { ui_close(h); return; }
+#ifdef GRKIT_GRMOD_PROBE
+    if(app_menu_exit_held(h)) { ui_close(h); UI_APP_REDRAW(canvas); return; }
+#endif
+    /* Keep start-to-start cadence instead of adding callback time to the delay. */
+    ui_word(h,UI_TIMER)[0]=UI_APP_SESSION_TIMER();
+    if(!ui_word(h,UI_TIMER)[0]) { ui_close(h); UI_APP_REDRAW(canvas); return; }
+    services_call1(h,fn,ui_word(h,UI_ARG)[0]);
+    if(ui_app_active(h)) UI_APP_REDRAW(canvas);
+}
+static void ui_app_event(volatile u32 *h,u32 kind,u32 back) {
+    u32 action=0;
+    if(back) {
+#ifndef GRKIT_GRMOD_PROBE
+        u32 canvas=ui_word(h,UI_PARENT)[0];
+        ui_close(h);
+        UI_APP_REDRAW(canvas);
+#endif
+        return;
+    }
+    if(kind==EV_UP) action=GRKIT_APP_UP;
+    else if(kind==EV_DOWN) action=GRKIT_APP_DOWN;
+    else if(kind==EV_LEFT) action=GRKIT_APP_LEFT;
+    else if(kind==EV_RIGHT) action=GRKIT_APP_RIGHT;
+    else if(kind==EV_CONFIRM) action=GRKIT_APP_OK;
+    else if(kind==EV_FN) action=GRKIT_APP_FN;
+    else if(kind==EV_DIAL_UP) action=GRKIT_APP_VOLUME_UP;
+    else if(kind==EV_DIAL_DOWN) action=GRKIT_APP_VOLUME_DOWN;
+    else if(kind==EV_ADJ_PRESS) action=GRKIT_APP_ADJ;
+    if(action) services_call2(h,ui_word(h,UI_APP_INPUT)[0],action,ui_word(h,UI_ARG)[0]);
+}
+#ifdef GRKIT_GRMOD_PROBE
+#include "app_playback.h"
+#endif
 /* Whether `view` is the box or one of its views: a settings page of MENU
    under the box shows the same text IDs. */
 static u32 ui_box_view(volatile u32 *h,u32 view) {
@@ -261,7 +367,8 @@ A32_ENTRY void ui_timer_fired(u32 handler,u32 id) {
     }
     if(id==ui_word(h,UI_TIMER)[0]) {
         ui_word(h,UI_TIMER)[0]=0;
-        ui_close(h);
+        if(ui_app_active(h)) ui_app_tick(h);
+        else ui_close(h);
         return;
     }
     if(dial_fired(h,id)) return;
@@ -348,11 +455,13 @@ static void ui_slider_event(volatile u32 *h,u32 kind,u32 back) {
    The box takes each key. `back` is 1 for MENU (back_event). */
 static u32 ui_modal(volatile u32 *h) {
     u32 mode=h[GRKIT_HOST_SERVICES/4] ? ui_word(h,UI_MODE)[0] : UI_NONE;
-    return mode==UI_MESSAGE || mode==UI_CONFIRM || mode==UI_PROGRESS || mode==UI_SLIDER || mode==UI_CHOICE;
+    return mode==UI_MESSAGE || mode==UI_CONFIRM || mode==UI_PROGRESS || mode==UI_SLIDER ||
+           mode==UI_CHOICE || mode==UI_APP_SESSION;
 }
 static void ui_event(volatile u32 *h,u32 kind,u32 back) {
     u32 mode=ui_word(h,UI_MODE)[0], view=ui_word(h,UI_VIEW)[0], done=ui_word(h,UI_DONE)[0], arg=ui_word(h,UI_ARG)[0], executed;
     if(mode==UI_PROGRESS) return;
+    if(mode==UI_APP_SESSION) { ui_app_event(h,kind,back); return; }
     if(mode==UI_SLIDER) { ui_slider_event(h,kind,back); return; }
     if((mode==UI_CONFIRM || mode==UI_CHOICE) && (kind==EV_UP || kind==EV_DOWN || kind==EV_DIAL_UP || kind==EV_DIAL_DOWN ||
                                                   kind==EV_LEFT || kind==EV_RIGHT)) {

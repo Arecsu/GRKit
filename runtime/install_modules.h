@@ -13,7 +13,11 @@ static u32 module_layers[GRKIT_MODULE_LAYERS_MAX * 4], module_layer_count;
 /* Descriptor and tile-base pairs, in module and declaration order. */
 static u32 module_indicators[GRKIT_INDICATORS_MAX * 2], module_indicator_count;
 static u32 module_status_icons, module_native_slots, module_legacy_tone_owner;
+#ifdef GRMOD_PROBE_OCCUPIED_END
+static u8 module_code[GRM_DOOM_CODE], module_data[GRM_DOOM_DATA];
+#else
 static u8 module_code[GRM_MAX_SEGMENT], module_data[GRM_MAX_SEGMENT];
+#endif
 /* Insert the `width`-word `entry` into `table`, which holds `*count` entries
    in the order of the high half of their word `key`: after the entries whose
    high half is the same or lower. */
@@ -206,6 +210,9 @@ static int install_pass(u32 code, u32 array, u32 pixels, const u32 *icon_bases, 
     int monochrome = monochrome_camera();
     for (u32 i = 0; i < module_count; ++i) {
         if (!(module_usable >> i & 1) || read_module(i)) continue;
+#ifdef GRMOD_PROBE_OCCUPIED_END
+        data_at = (data_at + 7U) & ~7U;
+#endif
         u32 context = context_at, code_base = code_at, data_base = data_at, data_bytes = module.data_size + module.bss_size;
         context_at += 4 * CONTEXT_WORDS(module_use_count[i]);
         code_at += module.code_size;

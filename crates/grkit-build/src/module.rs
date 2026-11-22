@@ -90,6 +90,20 @@ fn build_with(
                     "-o",
                     path(&object)?,
                 ])
+                .chain(
+                    (id == "DOOM" && source.file_name().is_some_and(|name| name == "game.c"))
+                        .then_some([
+                            "-DGAME_FREESTANDING",
+                            "-std=gnu11",
+                            "-Oz",
+                            "-fwrapv",
+                            "-fno-strict-aliasing",
+                            "-mfpu=vfpv3-d16",
+                            "-mfloat-abi=softfp",
+                        ])
+                        .into_iter()
+                        .flatten(),
+                )
                 .chain(include_flags.iter().map(String::as_str)),
         )?;
         objects.push(object);
@@ -836,7 +850,10 @@ fn settings_page(directory: &Path, m: &Manifest, page: &PageSpec, c: &mut String
     }
     text_table(c, "page_title", per_language("title".to_owned()))?;
     let settings = setting_row_tables(&rows, c)?;
-    writeln!(c, "static const GrkitPage page = {{.size = sizeof(GrkitPage), .kind = GRKIT_PAGE_SETTINGS, .setting = {setting}, .title = page_title, .rows = {values}{settings}}};")?;
+    writeln!(
+        c,
+        "static const GrkitPage page = {{.size = sizeof(GrkitPage), .kind = GRKIT_PAGE_SETTINGS, .setting = {setting}, .title = page_title, .rows = {values}{settings}}};"
+    )?;
     Ok(())
 }
 
@@ -952,7 +969,10 @@ fn group_page(directory: &Path, m: &Manifest, page: &PageSpec, c: &mut String) -
         } else {
             String::new()
         };
-        writeln!(c, "static const GrkitPage page_child_{i} = {{.size = sizeof(GrkitPage), .kind = GRKIT_PAGE_SETTINGS, .setting = {setting}, .flags = GRKIT_PAGE_MENU_ONLY, .title = child_{i}_page_title, .rows = {values}{settings}{icon}}};")?;
+        writeln!(
+            c,
+            "static const GrkitPage page_child_{i} = {{.size = sizeof(GrkitPage), .kind = GRKIT_PAGE_SETTINGS, .setting = {setting}, .flags = GRKIT_PAGE_MENU_ONLY, .title = child_{i}_page_title, .rows = {values}{settings}{icon}}};"
+        )?;
     }
     writeln!(
         c,
@@ -962,7 +982,11 @@ fn group_page(directory: &Path, m: &Manifest, page: &PageSpec, c: &mut String) -
             .collect::<Vec<_>>()
             .join(", ")
     )?;
-    writeln!(c, "static const GrkitPage page = {{.size = sizeof(GrkitPage), .kind = GRKIT_PAGE_GROUP, .setting = GRKIT_NO_SETTING, .title = page_title, .rows = {}, .children = page_children}};", children.len())?;
+    writeln!(
+        c,
+        "static const GrkitPage page = {{.size = sizeof(GrkitPage), .kind = GRKIT_PAGE_GROUP, .setting = GRKIT_NO_SETTING, .title = page_title, .rows = {}, .children = page_children}};",
+        children.len()
+    )?;
     Ok(())
 }
 
@@ -1366,7 +1390,10 @@ fn icon(m: &Manifest, spec: &IconSpec, name: &str, labels: bool, c: &mut String)
         kind != "GRKIT_ICON_TILE" || (first_tile as usize) < m.tiles.len(),
         "Icon tile {first_tile} is outside the module tiles"
     );
-    writeln!(c, "static const GrkitIcon {name} = {{.size = sizeof(GrkitIcon), .kind = {kind}, .setting = {setting}, .first_tile = {first_tile}}};")?;
+    writeln!(
+        c,
+        "static const GrkitIcon {name} = {{.size = sizeof(GrkitIcon), .kind = {kind}, .setting = {setting}, .first_tile = {first_tile}}};"
+    )?;
     Ok(())
 }
 
@@ -1465,7 +1492,11 @@ fn indicators(m: &Manifest, c: &mut String) -> Result<Vec<String>> {
             matches!(indicator.placement, IndicatorPlacement::StatusRow),
             c,
         )?;
-        writeln!(c, "static const GrkitIndicator indicator_{i} = {{.size = sizeof(GrkitIndicator), .placement = {placement}, .slot = {slot}, .condition_count = {}, .conditions = indicator_{i}_conditions, .icon = &indicator_{i}_icon}};", count)?;
+        writeln!(
+            c,
+            "static const GrkitIndicator indicator_{i} = {{.size = sizeof(GrkitIndicator), .placement = {placement}, .slot = {slot}, .condition_count = {}, .conditions = indicator_{i}_conditions, .icon = &indicator_{i}_icon}};",
+            count
+        )?;
         registrations.push(registration(
             "GRKIT_POINT_VIEWFINDER_INDICATOR",
             &format!("indicator_{i}"),

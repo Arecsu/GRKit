@@ -25,6 +25,7 @@ pub mod gr4_111;
 pub mod gr4_120;
 pub mod gr4_120_0528;
 pub mod gr4_121;
+mod gr4_121_grmod_probe;
 
 pub use gr3_210::{IMAGE_CONTROL as GR3_IMAGE_CONTROL, TARGET as GR3_210};
 pub use gr3_221::TARGET as GR3_221;
@@ -32,6 +33,7 @@ pub use gr4_111::{IMAGE_CONTROL as GR4_IMAGE_CONTROL, TARGET as GR4_111};
 pub use gr4_120::{IMAGE_CONTROL as GR4_120_IMAGE_CONTROL, TARGET as GR4_120};
 pub use gr4_120_0528::TARGET as GR4_120_0528;
 pub use gr4_121::TARGET as GR4_121;
+pub const GRMOD_PROBE: &Target = &gr4_121_grmod_probe::TARGET;
 
 pub const RTOS_BASE: u32 = 0x53000000;
 /// The RTOS word that names the firmware version and its build, such as
@@ -199,7 +201,19 @@ impl Target {
     /// slot of the family: 8 on GR III, 12 on GR IV (width and a valid flag,
     /// height, pixel offset).
     pub fn icon_descriptor_bytes(&self) -> Result<usize> {
-        Ok(grkit_core::runtime::icon_stride(self.name)? - grkit_core::effects::ICON_SIZE)
+        Ok(self.icon_stride()? - grkit_core::effects::ICON_SIZE)
+    }
+
+    pub fn is_grmod_probe(&self) -> bool {
+        self.name == GRMOD_PROBE.name
+    }
+
+    pub(crate) fn icon_stride(&self) -> Result<usize> {
+        grkit_core::runtime::icon_stride(if self.is_grmod_probe() {
+            GR4_121.name
+        } else {
+            self.name
+        })
     }
 }
 

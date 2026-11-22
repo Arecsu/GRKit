@@ -1,0 +1,22 @@
+id = "GAMEBOY"
+version = 1
+order = 96
+sources = ["gameboy.c", "checkpoint.S", "cartridge.S"]
+tiles = ["tiles/idle.png", "tiles/run.png"]
+
+[[settings]]
+key = "RUN"
+values = 2
+
+[page]
+setting = "RUN"
+off_row = true
+
+[[layers]]
+paint = "gameboy_paint"
+setting = "RUN"
+order = 1100
+
+[events]
+handle = "gameboy_event"
+on = ["setting_changed"]

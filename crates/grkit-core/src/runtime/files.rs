@@ -3,8 +3,9 @@
 //! off.
 
 use super::fastboot::{fast_files, install_file};
-use super::loader::{core_path, loader_with, resident};
+use super::loader::{core_path, loader_with_budget, resident, resident_local};
 use super::ICON_STRIDE;
+use crate::abi::MODULE_ARRAY_WORDS;
 use crate::camera::Camera;
 use crate::card::{
     INSTALL_FILE, LINUX_DATA_DIRECTORY, LINUX_DIRECTORY, LOADER_FILE, PACKAGE_FOLDER,
@@ -117,6 +118,30 @@ pub fn package_runtime_files(binaries: &[&[u8]], icon_stride: usize) -> Files {
 /// release, and the install file of each comes with it. `fast` holds no
 /// other file, and each passed `runtime::check_fast_file`.
 pub fn package_runtime_files_with(binaries: &[&[u8]], fast: &Files, icon_stride: usize) -> Files {
+    runtime_files_for_budget(binaries, fast, icon_stride, MODULE_ARRAY_WORDS)
+}
+
+/// Module script-array budget for the exact-image local GRMod profile.
+pub const LOCAL_MODULE_ARRAY_WORDS: usize = MODULE_ARRAY_WORDS;
+
+/// Runtime for local GRMod apps; not used by release bundles or fast boot.
+pub fn runtime_files_local(binary: &[u8], icon_stride: usize) -> Files {
+    let mut files = runtime_files_for_budget(
+        &[binary],
+        &Files::new(),
+        icon_stride,
+        LOCAL_MODULE_ARRAY_WORDS,
+    );
+    files.insert(RESIDENT_FILE.into(), resident_local());
+    files
+}
+
+fn runtime_files_for_budget(
+    binaries: &[&[u8]],
+    fast: &Files,
+    icon_stride: usize,
+    limit: usize,
+) -> Files {
     let releases: Vec<_> = fast_files(fast)
         .into_iter()
         .map(|(release, _)| release)
@@ -125,7 +150,9 @@ pub fn package_runtime_files_with(binaries: &[&[u8]], fast: &Files, icon_stride:
     let count = binaries.len();
     assert!((1..=MAX_CORE_FILES).contains(&count));
     let target = core_path("LOADER.TTL");
-    let startup = format!("filesearch '{target}'\r\nif result = 0 goto done\r\ninclude '{target}'\r\n:done\r\nend\r\n");
+    let startup = format!(
+        "filesearch '{target}'\r\nif result = 0 goto done\r\ninclude '{target}'\r\n:done\r\nend\r\n"
+    );
     let name = |index: usize| {
         core_path_of(index, count)
             .rsplit('/')
@@ -201,7 +228,10 @@ pub fn package_runtime_files_with(binaries: &[&[u8]], fast: &Files, icon_stride:
     };
     let mut files = Files::from([
         ("SCRIPT/STARTUP.TTL".into(), startup.into_bytes()),
-        (LOADER_FILE.into(), loader_with(icon_stride, &releases)),
+        (
+            LOADER_FILE.into(),
+            loader_with_budget(icon_stride, &releases, limit),
+        ),
         (RESIDENT_FILE.into(), resident()),
         (SCAN_FILE.into(), wrapper(scan, "scan", &start)),
         (INSTALL_FILE.into(), wrapper(install, "install", "")),

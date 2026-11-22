@@ -35,10 +35,12 @@ pub const DATA_LOCATION: u32 = 0x8000_0000;
 /// in the low half. The installer loads a module whose major equals its own
 /// and whose minor is not larger than its own (`runtime/sdk/grkit.h`).
 pub const ABI_MAJOR: u32 = 2;
-pub const ABI_MINOR: u32 = 7;
+pub const ABI_MINOR: u32 = 8;
 /// The largest code, data, or BSS size of one module that the installer
 /// accepts.
 pub const MAX_SEGMENT: usize = 0x10000;
+/// Segment limits of the local-only DOOM app; normal camera runtimes reject it.
+const DOOM_SEGMENTS: [usize; 3] = [0x500000, MAX_SEGMENT, 0x32000];
 /// The bytes of one artwork tile: 40 x 40 RGBA (`GRM_TILE_BYTES`).
 pub const TILE_BYTES: usize = 40 * 40 * 4;
 /// The most tiles of one module that the installer accepts (`GRM_TILES`).
@@ -72,6 +74,14 @@ pub const EXPORTS: &[(&str, &str)] = &[
     ("ui_progress_close", "grkit_export_ui_progress_close"),
     ("ui_open_native", "grkit_export_ui_open_native"),
     ("ui_slider", "grkit_export_ui_slider"),
+    ("ui_app_start", "grkit_export_ui_app_start"),
+    ("app_memory_take", "grkit_export_app_memory_take"),
+    ("app_memory_give", "grkit_export_app_memory_give"),
+    ("app_clock", "grkit_export_app_clock"),
+    ("app_buttons", "grkit_export_app_buttons"),
+    ("app_play_wav", "grkit_export_app_play_wav"),
+    ("app_audio_pcm", "grkit_export_app_audio_pcm"),
+    ("app_cart_file", "grkit_export_app_cart_file"),
 ];
 /// The import that the installer fills with the context of each module
 /// (`GrkitContext` in `runtime/sdk/grkit.h`).
@@ -201,19 +211,27 @@ impl Module {
     /// a file that the camera rejects.
     pub fn validate(&self) -> Result<()> {
         ensure!(valid_id(&self.id), "Invalid module ID {:?}", self.id);
-        for (name, size) in [
+        let limits = if matches!(self.id.as_str(), "DOOM" | "GAMEBOY") {
+            DOOM_SEGMENTS
+        } else {
+            [MAX_SEGMENT; 3]
+        };
+        for ((name, size), limit) in [
             ("code", self.code.len()),
             ("data", self.data.len()),
             ("BSS", self.bss_size as usize),
-        ] {
+        ]
+        .into_iter()
+        .zip(limits)
+        {
             ensure!(
                 size % 4 == 0,
                 "The {name} size of {} is not a multiple of 4",
                 self.id
             );
             ensure!(
-                size <= MAX_SEGMENT,
-                "The {name} of {} exceeds {MAX_SEGMENT} bytes",
+                size <= limit,
+                "The {name} of {} exceeds {limit} bytes",
                 self.id
             );
         }
