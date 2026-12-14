@@ -1,100 +1,23 @@
-# GRKit
+This is for my beloved Ricoh GR IV.
 
-English | [简体中文](README.zh-Hans.md) | [繁體中文](README.zh-Hant.md) | [日本語](README.ja.md) | [한국어](README.ko.md)
+I just wanted the damn Exposure Preview ON/OFF toggle. I don't know how Ricoh could have missed that one. It's incredibly important for flash photography.
 
-[![Tests](https://github.com/ahonn/grkit/actions/workflows/tests.yml/badge.svg)](https://github.com/ahonn/grkit/actions/workflows/tests.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+So I set out to reverse-engineer the firmware and find a way to turn it off. I knew it could be done because I already had a workaround. I'd turn on Auto ISO and set the upper limit to the ISO I wanted to shoot at. Even when the camera hit that limit, the preview stayed bright enough for me to actually see what I was shooting.
 
-GRKit adds film looks, XPan and other crops, date stamps, glow, and grain to RICOH GR III, GR IIIx, and GR IV. It runs from the SD card and never writes to the firmware. Take the card out and the camera is back to stock.
+Remember, this camera has NO viewfinder. All we have is the LCD, which by default shows you how the picture will look at your current settings. Pretty handy most of the time. Hell on earth if you need to use a flash.
 
-<p>
-  <img src="https://github.com/ahonn/grkit/raw/main/resources/images/grkit-root.jpg" alt="The GRKit page in the ADJ menu" width="49%">
-  <img src="https://github.com/ahonn/grkit/raw/main/resources/images/grkit-menu.jpg" alt="The GRKit section in the Customize tab of MENU" width="49%">
-</p>
+Then I came across [GRMod](https://github.com/Maxwooow/Ricoh-GRMod). Turns out they'd already added the very toggle I was looking for. Super nice!! It works great. I love it <3
 
-Photo: [MIKI Yoshihito](https://www.flickr.com/photos/mujitra/53311001084/), [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/).
+But... I also wanted to have some fun.
 
-## Features
+There's another project called [GRKit](https://github.com/ahonn/grkit). Instead of modifying the firmware, it loads stuff from the SD card. A little more limited, perhaps, but a safer way to tinker with the camera.
 
-Press the ADJ lever while shooting and pick the sixth item, GRK.
+So, just to score a few ego points and have a laugh (I had plenty), I got [DOOM](extras/doom-classic/README.md) and [Pokémon Red](extras/gameboy/README.md) running on my GR IV.
 
-- **Film Look**: film looks such as Portra 400 and Tri-X 400 with a live preview, plus your own LUTs and Lightroom presets ([sources](effects/NOTICE.md)).
-- **Framing**: XPan, 2.35:1, 16:9, 4:3, 5:4, 7:6, 1:1, or 3:4 photos, or frame lines only.
-- **Crop**: 35, 40, 50, or 70 mm crops (50 to 100 mm on GR IIIx).
-- **Guides**: thirds, center, golden ratio, diagonals, golden spiral, or dynamic symmetry.
-- **Date Imprint**: the date on the photo in classic, GR1s dot-matrix, or GR II style.
-- **Glow**: bloom and film halation around bright lights.
-- **Border**: a thin, wide, or instant-style white or black border around the full photo.
-- **Grain**: film grain in four strengths and four sizes.
-- **Recipes**: save a look with its camera settings as a recipe, or add one from [grkit.app](https://grkit.app), and switch to it in one step.
+It's quite the icebreaker when I meet someone new. The camera catches people's attention all by itself. But the look on their faces when they see the Pokémon logo appear on the screen... priceless.
 
-GRKit takes about 8 to 10 seconds to load after power-on, and longer on GR IV or on the first start after an install or update. Until then, the camera uses its own settings. All the settings are in the GRKit section at the end of the Customize tab in MENU. To write your own module, see [Writing a module](docs/modules.md).
+---
 
-**Fast start:** with the optional [fast-boot firmware](resources/FASTBOOT.md), the same GRKit package loads soon after power-on. You make it on the [Fast start page](https://grkit.app/fastboot/) of grkit.app from the official Ricoh firmware and install it as a firmware update. GRKit itself never writes to the firmware.
+[How it works and how I built the card](docs/arcade.md). This experiment requires **one particular GRMod build for the GR IV, based on firmware 1.21**. It won't work on a stock camera. There's no firmware, Pokémon ROM or DOOM WAD in this repository.
 
-## Supported cameras
-
-| Camera | Tested on a camera | Supported |
-| --- | --- | --- |
-| GR III, GR III HDF | 2.10, 2.20 | 2.21 |
-| GR IIIx, GR IIIx HDF | 1.60, 1.70 | 1.71 |
-| GR IV, GR IV HDF | 1.11, 1.20 | 1.21 |
-| GR IV Monochrome | 1.00 | 1.10, 1.11 |
-
-GR IV Monochrome has no Film Look. Other models and firmware versions aren't supported. If GRKit doesn't load on a supported camera, see the [firmware dump guide](resources/DUMP.md).
-
-> [!WARNING]
-> GRKit is experimental. Use it at your own risk.
-> Installing it turns on the camera's SD script setting, which stays on until you turn it off. If GRKit fails, the camera can hang at startup, so read the [recovery guide](resources/RECOVERY.md) first.
-
-## Install
-
-Pick your camera, modules, and effects on [grkit.app](https://grkit.app), then either:
-
-- **Write to the SD card** from Chrome or Edge on a computer. The site can also update or uninstall GRKit and add or remove modules and effects.
-- **Download GRKit.zip** and follow the PDF guide inside it ([GR III and GR IIIx](resources/INSTALLATION.md), [GR IV](resources/INSTALLATION-GR4.md)).
-
-The first time only, hold MENU while you turn the camera on. To update from a ZIP, replace the `SCRIPT` folder on the card. Your settings stay in `GRKIT`. Formatting the card removes GRKit, so copy `GRKIT` to a computer first.
-
-If GRK doesn't show up, check the FAQ on [grkit.app](https://grkit.app). If that doesn't help, send `GRKIT/REPORT.TXT`, `GRKIT/BOOT.TXT`, and `SCRIPT/GRKIT/INSTALL.ERR` (if it exists) in a [device report](https://github.com/ahonn/grkit/issues/new?template=device-report.yml).
-
-## Build from source
-
-You need Rust 1.92 or later, Clang and LLD with ARM support, and the official Ricoh firmware file, which this repository doesn't include.
-
-```sh
-cargo install --path crates/grkit-cli --locked
-grkit effects build --source effects --out build/effects
-grkit build --target gr3-2.10 --firmware firmware/fwdc239b.bin --out build/runtime
-for module in modules/*/; do grkit module build --dir "$module" --out "build/modules/$(basename "$module").GRM"; done
-sh .github/scripts/install-guide-tools.sh build/guide-tools
-sh .github/scripts/build-guides.sh grkit build/guide-tools build/guides
-grkit package --build build/runtime --effects build/effects $(for m in build/modules/*.GRM; do printf -- '--module %s ' "$m"; done) \
-  --guide build/guides/gr3/en.pdf --out dist/GRKit.zip
-grkit verify dist/GRKit.zip
-```
-
-For other cameras, fewer modules, or other guide languages, see [Build packages](CONTRIBUTING.md#build-packages).
-
-## Contributing
-
-See [CONTRIBUTING.md](CONTRIBUTING.md). Device reports are welcome whether GRKit worked or not, especially for firmware that hasn't been tested on a camera yet. Report problems and ask questions through the [support form](https://tally.so/r/Z9jRgB). Suggest features and vote for the ones you want on the [feedback board](https://grkit.userjot.com). You can also support the project by [buying me a coffee](https://buymeacoffee.com/yuexunjiang).
-
-## Documentation
-
-- [Architecture](docs/architecture.md)
-- [Writing a module](docs/modules.md) and the [module reference](docs/module-reference.md)
-- [Fast-boot firmware](docs/fastboot.md): the script interface for SD scripts
-- [Release process](docs/releasing.md)
-- [Effects](effects/README.md)
-- [Web site](web/README.md)
-
-## License
-
-The code is under the [MIT License](LICENSE). Each package includes `LICENSES.md` with the licenses of its files.
-
-- The effects are under CC BY-SA 4.0 or MIT. See [effects/NOTICE.md](effects/NOTICE.md).
-- The menu and live view text uses [Roboto Condensed](https://github.com/googlefonts/roboto-classic) under the [SIL Open Font License 1.1](crates/grkit-core/assets/RobotoCondensed-LICENSE.txt).
-- The effect fitting is ported from [gr3-film-mods](https://github.com/idontknownihil/gr3-film-mods) under the [MIT License](crates/grkit-core/GR3_FILM_MODS_LICENSE.txt).
-
-RICOH and GR are trademarks of Ricoh Company, Ltd. Film names are trademarks of their respective owners. GRKit is an independent project and is not affiliated with Ricoh or any film manufacturer.
+[GRKit license](LICENSE) · [Upstream credits](resources/LICENSES.md) · [Game code and licenses](docs/arcade.md#what-stays-on-my-computer)

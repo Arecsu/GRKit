@@ -1,6 +1,6 @@
 # Classic DOOM for the Ricoh GR IV (experimental)
 
-This is [PureDOOM](https://github.com/Daivuk/PureDOOM), a portable C source port of [id Software's classic DOOM engine](https://github.com/id-Software/DOOM). The SD build starts shareware E1M1 with monsters enabled. It targets only the exact GR IV GRMod 1.21 firmware with SHA-256 beginning `b631db52`. It has passed ARM emulation; the larger allocation and game timing have **not** been tested on the physical camera.
+This is [PureDOOM](https://github.com/Daivuk/PureDOOM), a portable C source port of [id Software's classic DOOM engine](https://github.com/id-Software/DOOM). The SD build starts shareware E1M1 with monsters enabled. It targets only the exact GR IV GRMod 1.21 firmware with SHA-256 beginning `b631db52`. I played it on that camera. The latest music and gain changes still need a listen on the speaker. For the story, the firmware check and the build that includes Game Boy, see [how I built the card](../../docs/arcade.md).
 
 ## Test on the camera
 
@@ -39,7 +39,7 @@ extras/doom-classic/build.sh
 extras/doom-classic/run.sh -warp 1 1
 ```
 
-Use WASD to move, mouse to look and fire, E to use doors, and Esc for the menu. The launcher uses a disposable config, so changes to controls and settings are not kept. The build fetches pinned upstream source and does not put any WAD on the SD card. For a different IWAD, set `DOOMWADDIR` to the directory containing the WAD. The default is the shareware `doom1.wad` from the upstream checkout. Engine and game data have separate licenses.
+Use WASD to move, mouse to look and fire, E to use doors, and Esc for the menu. The launcher uses a disposable config, so changes to controls and settings are not kept. The build fetches pinned upstream source and does not put any WAD on the SD card. For a different IWAD, set `DOOMWADDIR` to the directory containing the WAD. The default is the shareware `doom1.wad` from the upstream checkout. Engine and game data have separate licenses. See [COPYING](COPYING) for the GPL v2 text; the SPDX headers specify which files allow later versions.
 
 The headless test loads E1M1 with monsters enabled from a read-only memory buffer, verifies movement and firing with press/release events, and saves a frame. It checks that the input matches the pinned shareware IWAD and accepts either a raw WAD or a gzip copy:
 
@@ -50,7 +50,7 @@ CC_FLAGS=-m32 extras/doom-classic/test-memory.sh /path/to/doom1.wad.gz
 
 The second command requires a multilib Linux x86 compiler. The 32-bit test used 6,994,880 bytes of an 8 MiB arena, plus 4,196,020 bytes for the WAD; this excludes the engine's linked sections and any camera buffers. It measures E1M1 startup and early gameplay, not peak use across the episode or available RAM on the GR IV.
 
-## What blocks a GR IV 1.21 SD module?
+## Why it didn't fit in an ordinary GRKit module
 
 | Constraint | Measured or documented |
 | --- | --- |

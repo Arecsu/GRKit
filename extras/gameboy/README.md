@@ -2,6 +2,8 @@
 
 Experimental original Game Boy (DMG) emulation in the **exact GR IV 1.21 GRMod SD app host**. This module is not for stock firmware, other GR models, or regular GRKit runtimes. It needs the local GRMod runtime with the `GAMEBOY` allowlist entry and the local app input, clock, audio, cartridge storage, and image-pool services. It does not modify or include firmware.
 
+I played Pokémon Red on this setup. If you're starting with an empty card, [build the host and both games together](../../docs/arcade.md#building-the-card). The command below is for changing the cartridge once you have the host.
+
 ## Build and run
 
 ```sh
