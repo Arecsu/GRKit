@@ -12,7 +12,7 @@ But... I also wanted to have some fun.
 
 There's another project called [GRKit](https://github.com/ahonn/grkit). Instead of modifying the firmware, it loads stuff from the SD card. A little more limited, perhaps, but a safer way to tinker with the camera.
 
-So, just to score a few ego points and have a laugh (I had plenty), I got [DOOM](extras/doom-classic/README.md) and [Pokémon Red](extras/gameboy/README.md) running on my GR IV.
+So, just to score a few ego points and have a laugh (I had plenty), I got [DOOM](extras/doom-classic/README.md) and [Pokémon Red](extras/gameboy/README.md) running on my GR IV straight from the SD card.
 
 It's quite the icebreaker when I meet someone new. The camera catches people's attention all by itself. But the look on their faces when they see the Pokémon logo appear on the screen... priceless.
 
